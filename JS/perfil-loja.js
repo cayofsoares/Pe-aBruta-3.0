@@ -6,11 +6,16 @@ function apiFetch(url, options = {}) {
     return fetch(url, { ...options, headers });
 }
         
-let logado = JSON.parse(sessionStorage.getItem('usuario')) || { nome: "Visitante" };
-const userStr = sessionStorage.getItem('usuario');
-if (userStr) {
-    const parsed = JSON.parse(userStr);
-    if (parsed.user) logado = parsed.user;
+let logado = { nome: 'Visitante' };
+let tokenSessaoPerfil = sessionStorage.getItem('token') || '';
+let lojaPerfilAtual = null;
+try {
+    const userStr = sessionStorage.getItem('usuario');
+    const parsed = userStr ? JSON.parse(userStr) : {};
+    logado = parsed.user || parsed || logado;
+    tokenSessaoPerfil = tokenSessaoPerfil || parsed.token || parsed.user?.token || '';
+} catch (erro) {
+    console.warn('Não foi possível ler a sessão local do perfil da loja.');
 }
 
 const params = new URLSearchParams(window.location.search);
@@ -26,6 +31,7 @@ async function carregarDadosLojaAPI() {
 
         const data = await response.json();
         const lojaInfo = data.loja;
+        lojaPerfilAtual = lojaInfo;
         const pecasDaLoja = data.produtos || [];
 
         document.getElementById('shopName').innerText = lojaInfo.nome.toUpperCase();
@@ -70,8 +76,9 @@ async function carregarDadosLojaAPI() {
 }
 
 function renderUserButtons() {
+    const nomeLoja = nomeDaLojaPerfil();
     const db = JSON.parse(sessionStorage.getItem('db_seguidores')) || {};
-    const lista = db[lojaNomeUrl] || [];
+    const lista = db[nomeLoja] || [];
     const jaSegue = logado.nome && lista.includes(logado.nome);
     const btnArea = document.getElementById('btnArea');
 
@@ -79,14 +86,40 @@ function renderUserButtons() {
         <button class="btn ${jaSegue ? 'btn-active-follow' : 'btn-follow'}" onclick="toggleFollow()">
             ${jaSegue ? 'SEGUINDO' : 'SEGUIR'}
         </button>
-        <button class="btn btn-following" onclick="alert('Funcionalidade de chat em breve!')">MENSAGEM</button>
+        <button class="btn btn-following" type="button" onclick="abrirChatDaLoja()">MENSAGEM</button>
     `;
+}
+
+function nomeDaLojaPerfil() {
+    return String(lojaPerfilAtual?.nome || lojaNomeUrl || '').trim();
+}
+
+function abrirChatDaLoja() {
+    if (!tokenSessaoPerfil) {
+        alert('Faça login para enviar uma mensagem ao lojista.');
+        window.location.href = 'login.html';
+        return;
+    }
+
+    const nomeLoja = nomeDaLojaPerfil();
+    if (!nomeLoja) {
+        alert('Não foi possível identificar esta loja. Atualize a página e tente novamente.');
+        return;
+    }
+
+    const parametros = new URLSearchParams();
+    const idLoja = String(lojaPerfilAtual?._id || lojaPerfilAtual?.id || '').trim();
+    if (idLoja) parametros.set('lojista', idLoja);
+    parametros.set('loja', nomeLoja);
+    parametros.set('msg', `Olá! Gostaria de conversar com a loja ${nomeLoja}.`);
+    window.location.href = `mensagens.html?${parametros.toString()}`;
 }
 
 function toggleFollow() {
     if(!logado.nome || logado.nome === "Visitante") return alert("Faça login para seguir!");
+    const nomeLoja = nomeDaLojaPerfil();
     let db = JSON.parse(sessionStorage.getItem('db_seguidores')) || {};
-    let lista = db[lojaNomeUrl] || [];
+    let lista = db[nomeLoja] || [];
 
     if(lista.includes(logado.nome)) {
         lista = lista.filter(u => u !== logado.nome);
@@ -94,7 +127,7 @@ function toggleFollow() {
         lista.push(logado.nome);
     }
 
-    db[lojaNomeUrl] = lista;
+    db[nomeLoja] = lista;
     sessionStorage.setItem('db_seguidores', JSON.stringify(db));
     updateFollowerCount();
     renderUserButtons();
@@ -102,7 +135,7 @@ function toggleFollow() {
 
 function updateFollowerCount() {
     const db = JSON.parse(sessionStorage.getItem('db_seguidores')) || {};
-    const count = (db[lojaNomeUrl] || []).length;
+    const count = (db[nomeDaLojaPerfil()] || []).length;
     document.getElementById('numFollowers').innerText = count;
 }
 
