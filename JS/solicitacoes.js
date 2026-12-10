@@ -188,12 +188,15 @@ document.getElementById('formSolicitacao').addEventListener('submit', async func
         }
     }
 
+    const cidadeSolicitacao = document.getElementById('cidadeCliente').value.trim();
+    const ufSolicitacao = cidadeSolicitacao.match(/(?:-|–|\/|,)\s*([A-Za-z]{2})\s*$/)?.[1]?.toUpperCase() || '';
     const payload = {
         peca: document.getElementById('tituloSolicitacao').value.trim(),
         categoria: inputCategoria,
         descricao: document.getElementById('descricaoSolicitacao').value.trim(),
         cep: document.getElementById('cepCliente').value.trim(),
-        cidade: document.getElementById('cidadeCliente').value.trim(),
+        cidade: cidadeSolicitacao,
+        uf: ufSolicitacao,
         rua: document.getElementById('ruaCliente').value.trim(),
         referencia: document.getElementById('referenciaCliente').value.trim(),
         arquivos: listaArquivosBase64

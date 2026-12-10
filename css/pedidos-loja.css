@@ -191,3 +191,12 @@ body { background-color: var(--bg-dark); color: var(--text-light); font-family: 
         gap: 15px !important;
     }
 }
+
+/* Filtro regional do mural */
+.filtro-uf-wrap { flex-basis: 220px; }
+@media (max-width: 768px) {
+    .filtros-solicitacoes { align-items: stretch; }
+    .busca-solicitacoes { min-width: 0; flex-basis: 100%; }
+    .filtro-categoria-wrap { flex: 1 1 100%; min-width: 0; }
+    .filtro-categoria { width: 100%; }
+}

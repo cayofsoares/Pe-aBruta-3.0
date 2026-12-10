@@ -272,6 +272,7 @@ const solicitacaoPecaSchema = new mongoose.Schema({
     descricao: { type: String, required: true, trim: true },
     cep: { type: String, trim: true, default: '' },
     cidade: { type: String, trim: true, default: '' },
+    uf: { type: String, trim: true, uppercase: true, maxlength: 2, default: '' },
     rua: { type: String, trim: true, default: '' },
     referencia: { type: String, trim: true, default: '' },
     arquivos: { type: [arquivoSolicitacaoSchema], default: [] },
@@ -303,10 +304,30 @@ mongoose.connect(process.env.MONGO_URI)
   // ==========================================
 // MODELO DE MENSAGENS (COM AUTODESTRUIÇÃO EM 24H)
 // ==========================================
+const anexoMensagemSchema = new mongoose.Schema({
+    nome: { type: String, required: true, trim: true, maxlength: 160 },
+    tipo: { type: String, required: true, trim: true, maxlength: 120 },
+    tamanho: { type: Number, required: true, min: 1 },
+    base64: { type: String, required: true }
+}, { _id: false });
+
+const orcamentoMensagemSchema = new mongoose.Schema({
+    descricao: { type: String, required: true, trim: true, maxlength: 3000 },
+    valorTotal: { type: Number, required: true, min: 0.01 },
+    prazo: { type: String, trim: true, maxlength: 200, default: '' },
+    observacoes: { type: String, trim: true, maxlength: 2000, default: '' },
+    status: { type: String, enum: ['enviado', 'aprovado', 'recusado'], default: 'enviado' },
+    respostaPor: { type: String, trim: true, default: '' },
+    respostaData: { type: Date, default: null }
+}, { _id: false });
+
 const MensagensSchema = new mongoose.Schema({
     remetente: { type: String, required: true },
     destinatario: { type: String, required: true },
-    texto: { type: String, required: true },
+    texto: { type: String, default: '' },
+    tipoMensagem: { type: String, enum: ['texto', 'anexo', 'orcamento'], default: 'texto' },
+    anexos: { type: [anexoMensagemSchema], default: [] },
+    orcamento: { type: orcamentoMensagemSchema, default: null },
     lida: { type: Boolean, default: false },
     dataEnvio: { type: Date, default: Date.now, expires: 86400 } 
 });
@@ -1554,7 +1575,7 @@ app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja'
             return res.status(403).json({ error: 'Não foi possível validar o usuário da solicitação.' });
         }
 
-        const { peca, categoria, descricao, cep, cidade, rua, referencia, arquivos } = req.body;
+        const { peca, categoria, descricao, cep, cidade, uf, rua, referencia, arquivos } = req.body;
         if (![peca, categoria, descricao, cep, cidade, rua, referencia].every((valor) => String(valor || '').trim())) {
             return res.status(400).json({ error: 'Preencha os dados do pedido e do endereço antes de enviar.' });
         }
@@ -1574,6 +1595,8 @@ app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja'
             return res.status(400).json({ error: 'Um ou mais arquivos anexados não são válidos.' });
         }
 
+        const ufDaCidade = String(cidade || '').match(/(?:-|–|\/|,)\s*([A-Za-z]{2})\s*$/)?.[1] || '';
+        const ufNormalizada = String(uf || ufDaCidade).trim().toUpperCase();
         const novaSolicitacaoPeca = await SolicitacaoPeca.create({
             cliente: usuario._id,
             solicitante: usuario.nome,
@@ -1583,6 +1606,7 @@ app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja'
             descricao: String(descricao).trim(),
             cep: String(cep).trim(),
             cidade: String(cidade).trim(),
+            uf: REGIAO_POR_UF[ufNormalizada] ? ufNormalizada : '',
             rua: String(rua).trim(),
             referencia: String(referencia).trim(),
             arquivos: arquivosNormalizados
@@ -1918,21 +1942,136 @@ app.post('/api/produtos/:id/interesse-chat', verificarToken, async (req, res) =>
     }
 });
 
-// 1. PORTA DE ENVIO (Salva a mensagem no banco)
-app.post('/api/mensagens', async (req, res) => {
+const MAX_ANEXOS_CHAT = 5;
+const MAX_ANEXO_CHAT_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_ANEXOS_CHAT_BYTES = 5 * 1024 * 1024;
+const TIPOS_ANEXO_CHAT = new Set([
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+    'application/pdf', 'text/plain', 'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+]);
+
+async function obterUsuarioChatAutenticado(req) {
+    const id = String(req.user?.id || req.user?._id || '').trim();
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return Usuario.findById(id).select('nome tipo').lean();
+}
+
+function normalizarNomeChat(nome) {
+    return String(nome || '').trim().toLocaleUpperCase('pt-BR');
+}
+
+function normalizarAnexosChat(arquivos) {
+    if (!Array.isArray(arquivos) || arquivos.length > MAX_ANEXOS_CHAT) {
+        const erro = new Error(`Envie no máximo ${MAX_ANEXOS_CHAT} arquivos por mensagem.`);
+        erro.statusCode = 400;
+        throw erro;
+    }
+
+    let totalBytes = 0;
+    const anexos = arquivos.map((arquivo) => {
+        const tipo = String(arquivo?.tipo || '').trim().toLowerCase();
+        let base64 = String(arquivo?.base64 || '').trim();
+        const dataUri = base64.match(/^data:([^;,]+);base64,/i);
+        if (dataUri) {
+            if (tipo && tipo !== dataUri[1].toLowerCase()) {
+                const erro = new Error('O tipo informado não corresponde ao arquivo anexado.');
+                erro.statusCode = 400;
+                throw erro;
+            }
+            base64 = base64.slice(dataUri[0].length);
+        }
+        base64 = base64.replace(/\s/g, '');
+        if (!TIPOS_ANEXO_CHAT.has(tipo) || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+            const erro = new Error('Formato de arquivo não permitido no chat.');
+            erro.statusCode = 400;
+            throw erro;
+        }
+
+        const buffer = Buffer.from(base64, 'base64');
+        if (!buffer.length || buffer.length > MAX_ANEXO_CHAT_BYTES || buffer.toString('base64').replace(/=+$/, '') !== base64.replace(/=+$/, '')) {
+            const erro = new Error('Um arquivo está vazio, inválido ou excede 4 MB.');
+            erro.statusCode = 400;
+            throw erro;
+        }
+        totalBytes += buffer.length;
+        if (totalBytes > MAX_TOTAL_ANEXOS_CHAT_BYTES) {
+            const erro = new Error('O total de anexos por mensagem não pode ultrapassar 5 MB.');
+            erro.statusCode = 400;
+            throw erro;
+        }
+
+        const nome = String(arquivo?.nome || 'arquivo').replace(/[\\/\u0000-\u001f]/g, '').trim().slice(0, 160) || 'arquivo';
+        return { nome, tipo, tamanho: buffer.length, base64 };
+    });
+    return anexos;
+}
+
+// 1. PORTA DE ENVIO: grava mensagens, anexos e orçamentos vinculados à sessão autenticada.
+app.post('/api/mensagens', verificarToken, async (req, res) => {
     try {
-        const { remetente, destinatario, texto } = req.body;
-        if (!remetente || !destinatario || !texto) return res.status(400).json({ erro: "Dados incompletos." });
-        
-        const novaMensagem = new Mensagem({
-            remetente: remetente.toUpperCase(),
-            destinatario: destinatario.toUpperCase(),
-            texto: texto
+        const usuario = await obterUsuarioChatAutenticado(req);
+        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para enviar mensagens.' });
+
+        const tipoAtual = String(usuario.tipo || '').trim().toLowerCase();
+        if (!['cliente', 'loja'].includes(tipoAtual)) return res.status(403).json({ error: 'Este tipo de conta não pode usar o chat.' });
+
+        const remetente = normalizarNomeChat(usuario.nome);
+        const destinatarioInformado = normalizarNomeChat(req.body?.destinatario);
+        if (!remetente || !destinatarioInformado || remetente === destinatarioInformado) {
+            return res.status(400).json({ error: 'Selecione um destinatário válido para a conversa.' });
+        }
+
+        const tipoDestino = tipoAtual === 'loja' ? 'cliente' : 'loja';
+        const destinatarioUsuario = await Usuario.findOne({ tipo: tipoDestino, nome: destinatarioInformado })
+            .collation({ locale: 'pt', strength: 1 })
+            .select('nome tipo')
+            .lean();
+        if (!destinatarioUsuario) return res.status(404).json({ error: 'Não foi possível localizar o participante desta conversa.' });
+        const destinatario = normalizarNomeChat(destinatarioUsuario.nome);
+
+        const tipoMensagem = String(req.body?.tipoMensagem || 'texto').trim().toLowerCase();
+        const texto = String(req.body?.texto || '').trim().slice(0, 5000);
+        let anexos = [];
+        let orcamento = null;
+
+        if (tipoMensagem === 'anexo') {
+            anexos = normalizarAnexosChat(req.body?.anexos);
+            if (!anexos.length) return res.status(400).json({ error: 'Selecione ao menos um arquivo para enviar.' });
+        } else if (tipoMensagem === 'orcamento') {
+            if (String(usuario.tipo || '').toLowerCase() !== 'loja') {
+                return res.status(403).json({ error: 'Somente uma loja pode enviar um orçamento.' });
+            }
+            const entrada = req.body?.orcamento || {};
+            const descricao = String(entrada.descricao || texto).trim().slice(0, 3000);
+            const valorInformado = Number(entrada.valorTotal);
+            if (!descricao || !Number.isFinite(valorInformado) || valorInformado <= 0 || valorInformado > 100000000) {
+                return res.status(400).json({ error: 'Informe os itens e um valor total válido para o orçamento.' });
+            }
+            orcamento = {
+                descricao,
+                valorTotal: Math.round((valorInformado + Number.EPSILON) * 100) / 100,
+                prazo: String(entrada.prazo || '').trim().slice(0, 200),
+                observacoes: String(entrada.observacoes || '').trim().slice(0, 2000),
+                status: 'enviado'
+            };
+        } else if (tipoMensagem !== 'texto') {
+            return res.status(400).json({ error: 'Tipo de mensagem inválido.' });
+        }
+
+        if (!texto && !anexos.length && !orcamento) return res.status(400).json({ error: 'Escreva uma mensagem ou anexe um arquivo.' });
+        const novaMensagem = await Mensagem.create({
+            remetente,
+            destinatario,
+            texto: texto || (anexos.length ? 'Arquivo(s) anexado(s).' : orcamento?.descricao || ''),
+            tipoMensagem,
+            anexos,
+            orcamento
         });
-        await novaMensagem.save();
-        res.status(201).json(novaMensagem);
+        return res.status(201).json({ success: true, id: novaMensagem._id });
     } catch (erro) {
-        res.status(500).json({ erro: "Erro ao salvar mensagem." });
+        console.error('Erro ao salvar mensagem do chat:', erro);
+        return res.status(erro.statusCode || 500).json({ error: erro.statusCode ? erro.message : 'Erro ao salvar mensagem.' });
     }
 });
 
@@ -2004,42 +2143,84 @@ app.post('/api/pedidos/:id/contatar', verificarToken, async (req, res) => {
 });
 
 // 2. PORTA DE LEITURA (Puxa a conversa entre duas pessoas)
-app.get('/api/mensagens/:usuario1/:usuario2', async (req, res) => {
+app.get('/api/mensagens/:usuario1/:usuario2', verificarToken, async (req, res) => {
     try {
-        // AQUI ESTÁ A MÁGICA: Decodificando os nomes
-        const u1 = decodeURIComponent(req.params.usuario1).toUpperCase();
-        const u2 = decodeURIComponent(req.params.usuario2).toUpperCase();
-        
+        const usuario = await obterUsuarioChatAutenticado(req);
+        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para acessar mensagens.' });
+        const u1 = normalizarNomeChat(decodeURIComponent(req.params.usuario1));
+        const u2 = normalizarNomeChat(decodeURIComponent(req.params.usuario2));
+        const nomeAutenticado = normalizarNomeChat(usuario.nome);
+        if (![u1, u2].includes(nomeAutenticado)) return res.status(403).json({ error: 'Esta conversa não pertence à sua conta.' });
+        const outroParticipante = u1 === nomeAutenticado ? u2 : u1;
+
         const historico = await Mensagem.find({
             $or: [
-                { remetente: u1, destinatario: u2 },
-                { remetente: u2, destinatario: u1 }
+                { remetente: nomeAutenticado, destinatario: outroParticipante },
+                { remetente: outroParticipante, destinatario: nomeAutenticado }
             ]
         }).sort({ dataEnvio: 1 });
-        
-        res.status(200).json(historico);
+        return res.status(200).json(historico);
     } catch (erro) {
-        res.status(500).json({ erro: "Erro ao buscar as mensagens." });
+        console.error('Erro ao buscar mensagens do chat:', erro);
+        return res.status(500).json({ error: 'Erro ao buscar as mensagens.' });
     }
 });
 
 // 3. PORTA DA BARRA LATERAL (Puxa os contatos salvos)
-app.get('/api/lista-contatos/:usuario', async (req, res) => {
+app.get('/api/lista-contatos/:usuario', verificarToken, async (req, res) => {
     try {
-        const u = req.params.usuario.toUpperCase();
+        const usuario = await obterUsuarioChatAutenticado(req);
+        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para acessar contatos.' });
+        const u = normalizarNomeChat(decodeURIComponent(req.params.usuario));
+        const nomeAutenticado = normalizarNomeChat(usuario.nome);
+        if (u !== nomeAutenticado) return res.status(403).json({ error: 'A lista de contatos pertence a outra conta.' });
         const historico = await Mensagem.find({
-            $or: [{ remetente: u }, { destinatario: u }]
+            $or: [{ remetente: nomeAutenticado }, { destinatario: nomeAutenticado }]
         });
 
         const contatos = new Set();
         historico.forEach(msg => {
-            if (msg.remetente !== u) contatos.add(msg.remetente);
-            if (msg.destinatario !== u) contatos.add(msg.destinatario);
+            if (msg.remetente !== nomeAutenticado) contatos.add(msg.remetente);
+            if (msg.destinatario !== nomeAutenticado) contatos.add(msg.destinatario);
         });
 
-        res.status(200).json(Array.from(contatos));
+        return res.status(200).json(Array.from(contatos));
     } catch (erro) {
-        res.status(500).json({ erro: "Erro ao buscar contatos." });
+        console.error('Erro ao buscar contatos do chat:', erro);
+        return res.status(500).json({ error: 'Erro ao buscar contatos.' });
+    }
+});
+
+app.put('/api/mensagens/:id/orcamento-resposta', verificarToken, async (req, res) => {
+    try {
+        const usuario = await obterUsuarioChatAutenticado(req);
+        if (!usuario || String(usuario.tipo || '').toLowerCase() !== 'cliente') {
+            return res.status(403).json({ error: 'Somente o cliente destinatário pode responder ao orçamento.' });
+        }
+        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
+            return res.status(400).json({ error: 'Identificador de orçamento inválido.' });
+        }
+        const acao = String(req.body?.acao || '').trim().toLowerCase();
+        if (!['aprovar', 'recusar'].includes(acao)) return res.status(400).json({ error: 'Resposta de orçamento inválida.' });
+
+        const mensagem = await Mensagem.findOneAndUpdate({
+            _id: req.params.id,
+            destinatario: normalizarNomeChat(usuario.nome),
+            tipoMensagem: 'orcamento',
+            'orcamento.status': 'enviado'
+        }, {
+            $set: {
+                'orcamento.status': acao === 'aprovar' ? 'aprovado' : 'recusado',
+                'orcamento.respostaPor': normalizarNomeChat(usuario.nome),
+                'orcamento.respostaData': new Date()
+            }
+        }, { returnDocument: 'after' });
+
+        if (!mensagem) return res.status(404).json({ error: 'Orçamento não encontrado, já respondido ou não destinado a esta conta.' });
+        return res.json({ success: true, mensagem });
+    } catch (erro) {
+        console.error('Erro ao atualizar resposta do orçamento:', erro);
+        return res.status(500).json({ error: 'Não foi possível atualizar a resposta do orçamento.' });
     }
 });
 

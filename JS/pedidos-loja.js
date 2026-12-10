@@ -13,6 +13,7 @@ const listaSolicitacoes = document.getElementById('lista-solicitacoes');
 const estadoSolicitacoes = document.getElementById('estado-solicitacoes');
 const campoBusca = document.getElementById('busca-solicitacoes');
 const filtroCategoria = document.getElementById('filtroCategoria');
+const filtroUF = document.getElementById('filtroUF');
 let tokenLoja = null;
 let solicitacoesAbertas = [];
 const midiasPorSolicitacao = new Map();
@@ -29,6 +30,13 @@ function escaparAtributo(valor) {
 
 function normalizarTexto(valor) {
     return String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function extrairUFSolicitacao(solicitacao) {
+    const ufDireta = String(solicitacao?.uf || '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(ufDireta)) return ufDireta;
+    const correspondencia = String(solicitacao?.cidade || '').match(/(?:-|–|\/|,)\s*([A-Za-z]{2})\s*$/);
+    return correspondencia ? correspondencia[1].toUpperCase() : '';
 }
 
 function lerSessaoLoja() {
@@ -141,11 +149,14 @@ function renderizarSolicitacao(solicitacao) {
     const categoria = solicitacao.categoria || {};
     const idCliente = String(cliente._id || solicitacao.idCliente || '');
     const nomeCliente = cliente.nome || solicitacao.solicitante || 'Cliente';
+    const uf = extrairUFSolicitacao(solicitacao);
+    const cidade = String(solicitacao.cidade || '').trim();
+    const cidadeComUF = uf && !/(?:-|–|\/|,)\s*[A-Za-z]{2}\s*$/.test(cidade) ? `${cidade} - ${uf}` : cidade;
     const endereco = [
         solicitacao.rua,
         solicitacao.referencia,
         solicitacao.cep ? `CEP ${solicitacao.cep}` : '',
-        solicitacao.cidade
+        cidadeComUF
     ].filter(Boolean).join(' · ');
 
     return `
@@ -179,13 +190,15 @@ function renderizarSolicitacao(solicitacao) {
 function renderizarLista() {
     const termo = normalizarTexto(campoBusca.value.trim());
     const categoriaSelecionada = normalizarTexto(filtroCategoria.value);
+    const ufSelecionada = String(filtroUF.value || '').trim().toUpperCase();
     const filtradas = solicitacoesAbertas.filter((solicitacao) => {
         const cliente = solicitacao.cliente?.nome || solicitacao.solicitante || '';
         const categoria = solicitacao.categoria?.nome || '';
-        const campos = [solicitacao.peca, solicitacao.descricao, cliente, categoria, solicitacao.cidade, solicitacao.cep];
+        const campos = [solicitacao.peca, solicitacao.descricao, cliente, categoria, solicitacao.cidade, solicitacao.uf, solicitacao.cep];
         const correspondeTexto = !termo || campos.some((valor) => normalizarTexto(valor).includes(termo));
         const correspondeCategoria = !categoriaSelecionada || normalizarTexto(categoria) === categoriaSelecionada;
-        return correspondeTexto && correspondeCategoria;
+        const correspondeUF = !ufSelecionada || extrairUFSolicitacao(solicitacao) === ufSelecionada;
+        return correspondeTexto && correspondeCategoria && correspondeUF;
     });
 
     midiasPorSolicitacao.clear();
@@ -194,7 +207,7 @@ function renderizarLista() {
     configurarBotoesLerMais();
     if (filtradas.length) {
         estadoSolicitacoes.textContent = `${filtradas.length} solicitação(ões) disponível(is).`;
-    } else if (termo || categoriaSelecionada) {
+    } else if (termo || categoriaSelecionada || ufSelecionada) {
         estadoSolicitacoes.textContent = 'Nenhuma solicitação corresponde à pesquisa.';
     } else {
         estadoSolicitacoes.textContent = 'Não há solicitações abertas no momento.';
@@ -247,6 +260,7 @@ async function carregarSolicitacoesAbertas() {
 
 campoBusca.addEventListener('input', renderizarLista);
 filtroCategoria.addEventListener('change', renderizarLista);
+filtroUF.addEventListener('change', renderizarLista);
 
 listaSolicitacoes.addEventListener('click', async (evento) => {
     const botaoMidia = evento.target.closest('button[data-midia-nav]');
