@@ -1,5 +1,4 @@
 const API_URL = 'https://pe-abruta-3-0.onrender.com/api';
-const TAXA_COMISSAO_PERCENTUAL = 2;
 function apiFetch(url, options = {}) {
     const headers = {
         ...(options.headers || {}),
@@ -17,22 +16,8 @@ function obterUsuarioDaSessao() {
     }
 }
 
-function chavePixCadastrada() {
-    const usuario = obterUsuarioDaSessao();
-    return usuario.tipo === 'admin' || Boolean(String(usuario.chavePix || '').trim());
-}
-
-function bloquearPublicacaoSemChavePix() {
-    alert('⚠️ Obrigatório: Cadastre sua Chave PIX no Perfil da Loja antes de anunciar uma peça.');
-    window.location.replace('sistema-empresa.html#perfil');
-}
-
         // Garante que a função vai rodar automaticamente assim que a página abrir
         document.addEventListener('DOMContentLoaded', () => {
-            if (!chavePixCadastrada()) {
-                bloquearPublicacaoSemChavePix();
-                return;
-            }
             carregarCategoriasNoSelect();
         });
 
@@ -83,11 +68,8 @@ function bloquearPublicacaoSemChavePix() {
 
         function calcularPrecoFinal() {
             const valorLojista = parseFloat(document.getElementById('precoPeca').value) || 0;
-            const valorLojistaCentavos = Math.round(valorLojista * 100);
-            const comissaoCentavos = Math.floor((valorLojistaCentavos * TAXA_COMISSAO_PERCENTUAL + 50) / 100);
-            const valorFinal = (valorLojistaCentavos + comissaoCentavos) / 100;
-            const comissao = comissaoCentavos / 100;
-            document.getElementById('infoPreco').innerHTML = `Preço no site: <b>R$ ${valorFinal.toFixed(2)}</b> (Taxa: R$ ${comissao.toFixed(2)})`;
+            const valorFinal = Math.round(valorLojista * 100) / 100;
+            document.getElementById('infoPreco').innerHTML = `Preço anunciado: <b>R$ ${valorFinal.toFixed(2).replace('.', ',')}</b>`;
             return valorFinal.toFixed(2);
         }
 

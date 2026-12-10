@@ -81,6 +81,8 @@ function formatarEndereco(endereco = {}) {
 
 function renderizarPedido(pedido) {
     const ehCompra = String(pedido.idCliente || '') === idDoUsuarioLogado;
+    const ehPedidoWhatsApp = pedido.tipoPedido === 'whatsapp';
+    const statusCompra = String(pedido.statusCompra || 'Iniciado no WhatsApp');
     const quantidade = obterQuantidadePedido(pedido);
     const valorTotalPedido = obterValorTotalPedido(pedido, quantidade);
     const valorFretePedido = Number(pedido.valorFrete || 0);
@@ -95,7 +97,8 @@ function renderizarPedido(pedido) {
     const idPedido = escaparHTML(String(pedido._id || '').slice(0, 8).toUpperCase());
     const nomeLoja = escaparHTML(pedido.lojaDona || 'Loja');
     const nomeCliente = escaparHTML(pedido.nomeCliente || pedido.idCliente || 'Cliente não identificado');
-    const statusEscapado = escaparHTML(statusAtual);
+    const statusExibido = ehPedidoWhatsApp ? statusCompra : statusAtual;
+    const statusEscapado = escaparHTML(statusExibido);
     const statusRepasseConcluido = ['concluido', 'repasse concluído'].includes(String(pedido.statusRepasse || '').toLowerCase());
     const badgeQuantidade = quantidade > 1
         ? `<span class="badge-quantidade">Quantidade: ${quantidade}</span>`
@@ -111,7 +114,7 @@ function renderizarPedido(pedido) {
             <span style="color:#ddd;">${endereco ? escaparHTML(endereco) : 'Endereço não informado neste pedido.'}</span>
         </section>` : '';
 
-    const controlesVenda = !ehCompra ? `
+    const controlesVenda = !ehCompra && !ehPedidoWhatsApp ? `
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <label for="status-${idPedido}" style="color:#aaa;font-size:12px;">Atualizar entrega:</label>
             <select id="status-${idPedido}" class="status-entrega-select" data-order-id="${escaparHTML(pedido._id)}"
@@ -126,7 +129,7 @@ function renderizarPedido(pedido) {
             </span>
         </div>` : '';
 
-    const botoesCompra = ehCompra ? `
+    const botoesCompra = ehCompra && !ehPedidoWhatsApp ? `
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button type="button" class="btn-contatar-lojista"
                 data-order-id="${escaparHTML(pedido._id)}"
@@ -143,6 +146,18 @@ function renderizarPedido(pedido) {
                 </button>`}
         </div>` : '';
 
+    const itensWhatsApp = ehPedidoWhatsApp && Array.isArray(pedido.itensPedido) && pedido.itensPedido.length
+        ? `<ul style="margin:8px 0;padding-left:20px;color:#ccc;line-height:1.6;">${pedido.itensPedido.map((item) => `<li>${escaparHTML(item.nomeProduto || 'Produto')}${item.opcaoSelecionada ? ` (${escaparHTML(item.opcaoSelecionada)})` : ''} — ${Number(item.quantidade || 1)} un. — ${escaparHTML(formatarValor(item.subtotal))}</li>`).join('')}</ul>`
+        : '';
+    const botoesWhatsApp = ehPedidoWhatsApp && statusCompra === 'Iniciado no WhatsApp'
+        ? `<div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="acao-whatsapp-pedido" data-order-id="${escaparHTML(pedido._id)}" data-acao="confirmar" style="background:#168b55;border:0;color:#fff;padding:9px 13px;border-radius:6px;cursor:pointer;font-weight:800;">${ehCompra ? 'Sim, comprei' : 'Confirmar venda'}</button>
+            <button type="button" class="acao-whatsapp-pedido" data-order-id="${escaparHTML(pedido._id)}" data-acao="cancelar" style="background:#311919;border:1px solid #9b3939;color:#ffb3b3;padding:9px 13px;border-radius:6px;cursor:pointer;font-weight:700;">${ehCompra ? 'Não fechei' : 'Cancelar venda'}</button>
+        </div>`
+        : ehPedidoWhatsApp
+            ? `<span style="color:${statusCompra === 'Compra Confirmada' ? '#65e09a' : '#ff9b83'};font-weight:800;">${escaparHTML(statusCompra)}</span>`
+            : '';
+
     return `
         <article class="card-pedido" style="border:1px solid #333;border-radius:8px;padding:16px;margin-bottom:18px;background:#111;color:#eee;">
             <header style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid #262626;padding-bottom:12px;margin-bottom:14px;">
@@ -156,9 +171,10 @@ function renderizarPedido(pedido) {
                 <img src="${escaparHTML(imagem)}" alt="${nomeProduto}" style="width:68px;height:68px;object-fit:cover;border-radius:6px;border:1px solid #333;">
                 <div>
                     <h3 style="margin:0 0 6px;font-size:16px;">${nomeProduto}</h3>
+                    ${itensWhatsApp}
                     ${badgeQuantidade}
                     <strong style="display:block;color:#fff;margin-top:${badgeQuantidade ? '8px' : '0'};">${escaparHTML(formatarValor(valorTotalPedido))}</strong>
-                    <small style="display:block;margin-top:4px;color:#aaa;">${possuiDetalheFrete ? `Produto: ${escaparHTML(formatarValor(valorProdutoPedido))}${valorFretePedido > 0 ? ` · Frete: ${escaparHTML(formatarValor(valorFretePedido))}` : ' · Frete grátis'}` : 'Frete não discriminado neste pedido'}</small>
+                    <small style="display:block;margin-top:4px;color:#aaa;">${ehPedidoWhatsApp ? 'Entrega e frete serão combinados diretamente com a loja pelo WhatsApp' : (possuiDetalheFrete ? `Produto: ${escaparHTML(formatarValor(valorProdutoPedido))}${valorFretePedido > 0 ? ` · Frete: ${escaparHTML(formatarValor(valorFretePedido))}` : ' · Frete grátis'}` : 'Frete não discriminado neste pedido')}</small>
                     <p style="margin:7px 0 0;color:#c7a77a;font-size:12px;line-height:1.4;">
                         <i class="fas fa-clock" aria-hidden="true"></i> 🚨 Previsão de entrega: O tempo de chegada varia conforme a distância do lojista até o local do seu veículo. Para alinhar o tempo exato e passar mais detalhes do problema, clique no botão Contatar Lojista.   
                     </p>
@@ -167,7 +183,7 @@ function renderizarPedido(pedido) {
             ${enderecoVenda}
             <footer style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid #262626;padding-top:13px;">
                 <span style="background:#292929;color:#ddd;padding:5px 9px;border-radius:4px;font-size:12px;">${statusEscapado}</span>
-                ${ehCompra ? botoesCompra : controlesVenda}
+                ${ehPedidoWhatsApp ? botoesWhatsApp : (ehCompra ? botoesCompra : controlesVenda)}
             </footer>
         </article>`;
 }
@@ -241,6 +257,35 @@ listaPedidosElement.addEventListener('change', async (evento) => {
 });
 
 listaPedidosElement.addEventListener('click', async (evento) => {
+    const acaoPedidoWhatsApp = evento.target.closest('.acao-whatsapp-pedido');
+    if (acaoPedidoWhatsApp) {
+        acaoPedidoWhatsApp.disabled = true;
+        const textoOriginal = acaoPedidoWhatsApp.textContent;
+        acaoPedidoWhatsApp.textContent = 'Salvando…';
+        try {
+            const resposta = await apiFetch(`${API_URL}/pedidos/${encodeURIComponent(acaoPedidoWhatsApp.dataset.orderId)}/confirmacao-whatsapp`, {
+                method: 'PUT',
+                headers: apiHeaders({ 'Authorization': `Bearer ${tokenSessao}`, 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ acao: acaoPedidoWhatsApp.dataset.acao })
+            });
+            const dados = await resposta.json().catch(() => ({}));
+            if (!resposta.ok) throw new Error(dados.error || 'Não foi possível atualizar o pedido.');
+            await carregarPedidos();
+        } catch (erro) {
+            acaoPedidoWhatsApp.disabled = false;
+            acaoPedidoWhatsApp.textContent = textoOriginal;
+            let aviso = document.getElementById('pedido-status-aviso');
+            if (!aviso) {
+                aviso = document.createElement('p');
+                aviso.id = 'pedido-status-aviso';
+                aviso.style.cssText = 'padding:12px;border:1px solid #a33;border-radius:6px;color:#ffaaa3;background:#211414;';
+                listaPedidosElement.prepend(aviso);
+            }
+            aviso.textContent = erro.message || 'Falha ao atualizar o pedido.';
+        }
+        return;
+    }
+
     const botaoContato = evento.target.closest('.btn-contatar-lojista');
     if (botaoContato) {
         botaoContato.disabled = true;

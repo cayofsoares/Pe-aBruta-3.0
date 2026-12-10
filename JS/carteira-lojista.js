@@ -46,25 +46,33 @@ function mostrarErroDeAcesso(mensagem) {
 function desenharVendas(vendas) {
     const lista = document.getElementById('wallet-sales');
     if (!vendas.length) {
-        lista.innerHTML = '<div class="wallet-status">Nenhuma venda pendente da sua loja hoje.</div>';
+        lista.innerHTML = '<div class="wallet-status">Sua loja ainda não recebeu pedidos registrados.</div>';
         return;
     }
 
     lista.innerHTML = vendas.map((venda) => {
-        const aguardandoRecebimento = venda.recebidoPeloCliente !== true;
-        const situacao = aguardandoRecebimento
-            ? `${escaparHTMLCarteira(venda.statusEntrega)} · aguardando confirmação do cliente`
-            : 'Recebimento confirmado · aguardando atualização do repasse';
+        const pedidoWhatsApp = venda.tipoPedido === 'whatsapp';
+        const compraConfirmada = pedidoWhatsApp
+            ? venda.statusCompra === 'Compra Confirmada'
+            : venda.recebidoPeloCliente === true;
+        const situacao = venda.statusCompra === 'Iniciado no WhatsApp'
+            ? 'Aguardando cliente ou loja confirmar a compra'
+            : compraConfirmada ? 'Compra confirmada' : `${escaparHTMLCarteira(venda.statusEntrega)} · aguardando confirmação do cliente`;
         const quantidade = Number(venda.quantidade || 1);
         const valorFrete = /^\d+$/.test(String(venda.valorFreteCentavos ?? '')) && BigInt(venda.valorFreteCentavos) > 0n
             ? `<span>Frete: ${escaparHTMLCarteira(valorCentavosParaBRL(venda.valorFreteCentavos))} (integral à loja)</span>`
+            : '';
+        const itens = Array.isArray(venda.itens) && venda.itens.length
+            ? `<ul style="margin:8px 0;padding-left:20px;line-height:1.5;">${venda.itens.map((item) => `<li>${escaparHTMLCarteira(item.nomeProduto || 'Produto')}${item.opcaoSelecionada ? ` (${escaparHTMLCarteira(item.opcaoSelecionada)})` : ''} × ${Number(item.quantidade || 1)}</li>`).join('')}</ul>`
             : '';
         return `
             <article class="wallet-sale">
                 <div>
                     <div class="wallet-sale-name">${escaparHTMLCarteira(venda.produto)}</div>
+                    ${itens}
                     <div class="wallet-sale-meta">
                         <span>${quantidade} ${quantidade === 1 ? 'unidade' : 'unidades'}</span>
+                        <span>Cliente: ${escaparHTMLCarteira(venda.nomeCliente || 'Não identificado')}</span>
                         <span>${escaparHTMLCarteira(formatarDataVenda(venda.dataCompra))}</span>
                         <span>${situacao}</span>
                         ${valorFrete}
@@ -72,7 +80,7 @@ function desenharVendas(vendas) {
                 </div>
                 <div class="wallet-sale-value">
                     <strong>${escaparHTMLCarteira(valorCentavosParaBRL(venda.valorLiquidoEstimadoCentavos))}</strong>
-                    <small>líquido estimado</small>
+                    <small>valor do pedido · 100%</small>
                 </div>
             </article>`;
     }).join('');
@@ -84,7 +92,7 @@ async function carregarCarteiraLoja() {
     const status = document.getElementById('wallet-status');
     const botao = document.getElementById('wallet-refresh');
     botao.disabled = true;
-    status.textContent = 'Atualizando vendas…';
+        status.textContent = 'Atualizando pedidos…';
 
     try {
         const resposta = await fetch(`${API_URL}/loja/carteira/hoje`, {
@@ -104,7 +112,7 @@ async function carregarCarteiraLoja() {
         document.getElementById('wallet-gross').textContent = valorCentavosParaBRL(dados.totalBrutoCentavos);
         document.getElementById('wallet-eligible').textContent = valorCentavosParaBRL(dados.totalElegivelCentavos);
         desenharVendas(vendas);
-        status.textContent = `Vendas pendentes de ${escaparHTMLCarteira(dados.data || 'hoje')}.`;
+        status.textContent = 'Pedidos registrados para a sua loja.';
         document.getElementById('wallet-updated').textContent = `Atualizado às ${new Intl.DateTimeFormat('pt-BR', {
             timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit'
         }).format(new Date())}`;

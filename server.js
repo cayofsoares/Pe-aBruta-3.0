@@ -1,13 +1,7 @@
 require('dotenv').config();
-if (!process.env.MERCADOPAGO_ACCESS_TOKEN) {
-    console.error('❌ ERRO CRÍTICO: A variável MERCADOPAGO_ACCESS_TOKEN não está definida no ambiente.');
-    process.exit(1);
-}
 
 const express = require('express');
 const mongoose = require('mongoose');
-const { MercadoPagoConfig, Preference, Payment } = require('mercadopago');
-const clienteMercadoPago = new MercadoPagoConfig({ accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN });
 const cors = require('cors');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
@@ -16,7 +10,6 @@ const rateLimit = require('express-rate-limit');
 const mongoSanitize = require('express-mongo-sanitize');
 const crypto = require('crypto'); // NOVO: Para gerar tokens de verificação de e-mail
 const nodemailer = require('nodemailer'); // NOVO: Para envio de e-mails
-const TAXA_COMISSAO_PERCENTUAL = 2;
 
 // --- 1. VERIFICAÇÃO OBRIGATÓRIA DE VARIÁVEIS DE AMBIENTE NA INICIALIZAÇÃO ---
 if (!process.env.JWT_SECRET) {
@@ -373,7 +366,23 @@ const opcaoPedidoSchema = new mongoose.Schema({
     quantidade: { type: Number, required: true }
 }, { _id: false });
 
+const itemPedidoWhatsAppSchema = new mongoose.Schema({
+    idProduto: { type: String, required: true },
+    nomeProduto: { type: String, required: true },
+    quantidade: { type: Number, required: true },
+    opcaoSelecionada: { type: String, default: null },
+    precoUnitario: { type: Number, required: true },
+    subtotal: { type: Number, required: true },
+    imagemProduto: { type: String, default: '' }
+}, { _id: false });
+
 const pedidoSchema = new mongoose.Schema({
+    tipoPedido: { type: String, default: 'mercadopago', index: true },
+    statusCompra: { type: String, default: null },
+    dataConfirmacaoCompra: { type: Date, default: null },
+    dataCancelamentoCompra: { type: Date, default: null },
+    usuarioConfirmacaoCompra: { type: String, default: '' },
+    itensPedido: { type: [itemPedidoWhatsAppSchema], default: [] },
     idPagamento: { type: String },
     idItemPagamento: { type: String },
     idProduto: { type: String, required: true },
@@ -496,10 +505,7 @@ function calcularRepassePedidoCentavos(pedido) {
     if (produtosCentavos < 0n || produtosCentavos + freteCentavos !== totalCentavos) {
         throw new Error('Os valores de produto, frete e total do pedido não correspondem.');
     }
-    const percentualLoja = 100n - BigInt(TAXA_COMISSAO_PERCENTUAL);
-    const liquidoProdutoCentavos = (produtosCentavos * percentualLoja + 50n) / 100n;
-    // A tarifa regional é repassada integralmente à loja; a comissão incide nos produtos.
-    return liquidoProdutoCentavos + freteCentavos;
+    return produtosCentavos + freteCentavos;
 }
 
 const REGIAO_POR_UF = {
@@ -1451,14 +1457,10 @@ app.get('/api/loja/:nome', async (req, res) => {
 // 3. SISTEMA DE EDIÇÃO INTEGRADO (Preservada)
 app.put('/api/loja/atualizar-completo', verificarToken, async (req, res) => {
     try {
-        const { email, novoNome, fotoPerfil, bio, chavePix } = req.body;
+        const { email, novoNome, fotoPerfil, bio, chavePix, telefone } = req.body;
         
         if (req.user.email !== email && req.user.isAdmin !== true) {
             return res.status(403).json({ error: "Tentativa de manipulação detectada. Acesso bloqueado." });
-        }
-
-        if (String(req.user.tipo || '').toLowerCase() === 'loja' && !String(chavePix || '').trim()) {
-            return res.status(400).json({ error: 'Cadastre a Chave PIX da loja para salvar o perfil.' });
         }
 
         const usuarioAntigo = await Usuario.findOne({ email });
@@ -1467,6 +1469,9 @@ app.put('/api/loja/atualizar-completo', verificarToken, async (req, res) => {
         const nomeAntigo = usuarioAntigo.nome;
 
         const camposAtualizados = { nome: novoNome, fotoPerfil, bio };
+        if (Object.prototype.hasOwnProperty.call(req.body, 'telefone')) {
+            camposAtualizados.telefone = String(telefone || '').replace(/\D/g, '');
+        }
         if (Object.prototype.hasOwnProperty.call(req.body, 'chavePix')) {
             camposAtualizados.chavePix = String(chavePix || '').trim();
         }
@@ -1733,27 +1738,13 @@ app.put('/api/solicitacoes/:id/assumir', verificarToken, exigirPermissao(['loja'
 // 4. ROTA PARA POSTAR PRODUTO (Corrigida para receber imagens e opções)
 app.post('/api/produtos/postar', verificarToken, exigirPermissao(['loja', 'admin']), async (req, res) => {
     try {
-        if (String(req.user.tipo || '').toLowerCase() === 'loja') {
-            const lojaAnunciante = await buscarLojaDoToken(req.user);
-            if (!lojaAnunciante) {
-                return res.status(404).json({ error: 'Loja não encontrada.' });
-            }
-            if (!String(lojaAnunciante.chavePix || '').trim()) {
-                return res.status(403).json({
-                    error: '⚠️ Obrigatório: Cadastre sua Chave PIX no Perfil da Loja antes de anunciar uma peça.'
-                });
-            }
-        }
-
         // === 🔴 CORRIGIDO: Adicionada a extração de 'opcoes' do corpo da requisição ===
         const { titulo, preco, precoSugerido, categoria, descricao, imagens, opcoes, visibilidade } = req.body;
         const visibilidadeProduto = String(visibilidade || 'publico').trim().toLowerCase() === 'reservado'
             ? 'reservado'
             : 'publico';
 
-        // O formulário novo envia o preço sugerido. Versões anteriores enviavam o
-        // preço final já acrescido de 10%; nesse caso, recuperamos a base antes de
-        // aplicar a comissão atual, evitando duplicar a taxa durante a transição.
+        // O preço anunciado é exatamente o valor informado pela loja.
         let precoFinal = preco;
         if (String(req.user.tipo || '').toLowerCase() === 'loja') {
             let precoBaseCentavos;
@@ -1762,20 +1753,14 @@ app.post('/api/produtos/postar', verificarToken, exigirPermissao(['loja', 'admin
             } catch (erroPreco) {
                 return res.status(400).json({ error: 'Preço sugerido inválido. Informe um valor com até duas casas decimais.' });
             }
-            if (precoSugerido === undefined) {
-                precoBaseCentavos = (precoBaseCentavos * 100n + 55n) / 110n;
-            }
             if (precoBaseCentavos <= 0n) {
                 return res.status(400).json({ error: 'O preço sugerido precisa ser maior que zero.' });
             }
 
-            const percentualComissao = BigInt(TAXA_COMISSAO_PERCENTUAL);
-            const taxaCentavos = (precoBaseCentavos * percentualComissao + 50n) / 100n;
-            const precoFinalCentavos = precoBaseCentavos + taxaCentavos;
-            if (precoFinalCentavos > BigInt(Number.MAX_SAFE_INTEGER)) {
-                return res.status(400).json({ error: 'O preço final excede o limite permitido.' });
+            if (precoBaseCentavos > BigInt(Number.MAX_SAFE_INTEGER)) {
+                return res.status(400).json({ error: 'O preço informado excede o limite permitido.' });
             }
-            precoFinal = centavosParaDecimal(precoFinalCentavos);
+            precoFinal = centavosParaDecimal(precoBaseCentavos);
         }
         
         // 🚨 ESPIÃO DO BACKEND: Imprime no terminal o que o servidor recebeu
@@ -2426,183 +2411,13 @@ app.post('/api/frete/cotacao', verificarToken, async (req, res) => {
     }
 });
 
-app.post('/api/pagar', async (req, res) => {
-    try {
-        console.log("\n--- [API PAGAR] Nova requisição recebida do Brick ---");
-        
-        // Recebe os dados bancários do Brick e todas as linhas do carrinho.
-        const { idProduto, itens: itensRecebidos, idCliente, enderecoEntrega, ...dadosDoBrick } = req.body;
-
-        // O Payment Brick informa token e bandeira do cartão; não permita
-        // que uma compra com cartão chegue ao Mercado Pago sem parcelas válidas.
-        if (dadosDoBrick.token && dadosDoBrick.payment_method_id) {
-            const parcelas = Number(dadosDoBrick.installments);
-            if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > 12) {
-                return res.status(400).json({ error: 'Selecione uma quantidade válida de parcelas no cartão.' });
-            }
-            dadosDoBrick.installments = parcelas;
-        }
-
-        const camposEndereco = ['rua', 'numero', 'bairro', 'cep', 'cidade'];
-        if (!enderecoEntrega || camposEndereco.some((campo) => !String(enderecoEntrega[campo] || '').trim())) {
-            return res.status(400).json({ error: 'Preencha o endereço completo de entrega.' });
-        }
-
-        const enderecoNormalizado = Object.fromEntries(
-            camposEndereco.map((campo) => [campo, String(enderecoEntrega[campo]).trim()])
-        );
-
-        // Mantém compatibilidade com pagamentos legados de um único produto.
-        const linhasRecebidas = Array.isArray(itensRecebidos) && itensRecebidos.length
-            ? itensRecebidos
-            : (idProduto ? [{ idProduto, quantidade: 1 }] : []);
-        if (linhasRecebidas.some((linha) => !linha || typeof linha !== 'object')) {
-            return res.status(400).json({ error: 'O carrinho contém uma linha inválida.' });
-        }
-
-        let cotacao;
-        try { cotacao = await calcularFreteCarrinho(linhasRecebidas, enderecoNormalizado.cep); }
-        catch (erroFrete) {
-            return res.status(erroFrete.statusCode || 500).json({ error: erroFrete.message || 'Não foi possível calcular o frete.' });
-        }
-        const valorTotalCentavos = cotacao.totalCentavos;
-        const valorProdutosCentavos = cotacao.valorProdutosCentavos;
-        const freteTotalCentavos = cotacao.freteTotalCentavos;
-        enderecoNormalizado.cidade = `${cotacao.destino.cidade} - ${cotacao.destino.uf}`;
-        const itensParaMercadoPago = cotacao.linhas.map((linha) => ({
-            id: linha.idProduto,
-            title: linha.nomeProduto,
-            quantity: linha.quantidade,
-            unit_price: Number(centavosParaDecimal(linha.precoUnitarioCentavos))
-        }));
-        if (freteTotalCentavos > 0n) {
-            itensParaMercadoPago.push({
-                id: 'frete-entrega',
-                title: 'Frete regional estimado',
-                quantity: 1,
-                unit_price: Number(centavosParaDecimal(freteTotalCentavos))
-            });
-        }
-        const itensParaMetadata = cotacao.linhas.map((linha) => ({
-            id_produto: linha.idProduto,
-            nome_produto: linha.nomeProduto,
-            quantidade: linha.quantidade,
-            opcao_selecionada: linha.opcaoSelecionada,
-            id_lojista: linha.idLoja,
-            nome_loja: linha.nomeLoja,
-            preco_unitario_centavos: linha.precoUnitarioCentavos.toString(),
-            subtotal_centavos: linha.subtotalCentavos.toString(),
-            frete_centavos: linha.freteCentavos.toString()
-        }));
-
-        if (valorTotalCentavos <= 0n || valorTotalCentavos > BigInt(Number.MAX_SAFE_INTEGER)) {
-            return res.status(400).json({ error: 'O valor total do carrinho é inválido.' });
-        }
-
-        // Evita confirmar um pagamento com parcelas calculadas sobre um preço
-        // antigo mostrado no Brick; nesse caso o cliente precisa atualizar o checkout.
-        if (dadosDoBrick.transaction_amount != null) {
-            let totalMostradoCentavos;
-            try {
-                totalMostradoCentavos = valorParaCentavos(dadosDoBrick.transaction_amount);
-            } catch (erro) {
-                return res.status(400).json({ error: 'O valor informado pelo formulário de pagamento é inválido.' });
-            }
-            if (totalMostradoCentavos !== valorTotalCentavos) {
-                return res.status(409).json({ error: 'O preço de um ou mais produtos mudou. Atualize o carrinho e tente novamente.' });
-            }
-        }
-
-        // Todos os meios de pagamento recebem o mesmo total calculado no servidor.
-        dadosDoBrick.transaction_amount = Number(centavosParaDecimal(valorTotalCentavos));
-        dadosDoBrick.description = itensParaMetadata.length === 1
-            ? itensParaMetadata[0].nome_produto
-            : `Compra de ${itensParaMetadata.length} produtos - Peça Bruta`;
-        dadosDoBrick.additional_info = {
-            ...(dadosDoBrick.additional_info && typeof dadosDoBrick.additional_info === 'object' ? dadosDoBrick.additional_info : {}),
-            items: itensParaMercadoPago
-        };
-        const referenciaCheckout = crypto.randomBytes(16).toString('hex');
-        await CheckoutPagamento.create({
-            referencia: referenciaCheckout,
-            idCliente: String(idCliente || 'CLIENTE_NAO_IDENTIFICADO'),
-            itens: itensParaMetadata.map((item) => ({
-                idProduto: item.id_produto,
-                nomeProduto: item.nome_produto,
-                quantidade: item.quantidade,
-                opcaoSelecionada: item.opcao_selecionada,
-                idLoja: item.id_lojista,
-                nomeLoja: item.nome_loja,
-                precoUnitarioCentavos: item.preco_unitario_centavos,
-                subtotalCentavos: item.subtotal_centavos,
-                freteCentavos: item.frete_centavos
-            })),
-            valorTotalCentavos: valorTotalCentavos.toString(),
-            valorProdutosCentavos: valorProdutosCentavos.toString(),
-            valorFreteCentavos: freteTotalCentavos.toString(),
-            enderecoEntrega: enderecoNormalizado
-        });
-        dadosDoBrick.external_reference = referenciaCheckout;
-        dadosDoBrick.metadata = {
-            id_cliente: String(idCliente || 'CLIENTE_NAO_IDENTIFICADO'),
-            id_checkout: referenciaCheckout,
-            id_produto: itensParaMetadata[0].id_produto,
-            id_lojista: itensParaMetadata.length === 1 ? itensParaMetadata[0].id_lojista : '',
-            nome_loja: itensParaMetadata.length === 1 ? itensParaMetadata[0].nome_loja : '',
-            endereco_entrega: enderecoNormalizado
-        };
-        // Vincula explicitamente cada cobrança ao webhook de produção. O painel
-        // do Mercado Pago também pode definir uma URL global para a aplicação.
-        dadosDoBrick.notification_url = String(
-            process.env.MERCADOPAGO_WEBHOOK_URL || 'https://pe-abruta-3-0.onrender.com/api/webhook'
-        ).trim();
-
-        // 4. Cria o pagamento de fato (API Payment)
-        const pagamento = new Payment(clienteMercadoPago);
-        let resposta;
-        try {
-            resposta = await pagamento.create({ body: dadosDoBrick });
-        } catch (erroPagamento) {
-            await CheckoutPagamento.updateOne(
-                { referencia: referenciaCheckout, status: 'aguardando_pagamento' },
-                { $set: { status: 'falha' } }
-            ).catch((erroAtualizacao) => console.error('Falha ao marcar checkout como não processado:', erroAtualizacao.message));
-            throw erroPagamento;
-        }
-        await CheckoutPagamento.updateOne(
-            { referencia: referenciaCheckout, status: 'aguardando_pagamento' },
-            { $set: { idPagamento: String(resposta.id), status: String(resposta.status || 'criado') } }
-        ).catch((erroAtualizacao) => console.error('Falha ao vincular pagamento ao checkout:', erroAtualizacao.message));
-
-        console.log(`✅ Pagamento processado. Status: ${resposta.status}`);
-
-        // 5. O SEGREDO: Devolvemos a resposta exata para o Brick desenhar o QR Code!
-        return res.status(200).json(resposta);
-
-    } catch (erro) {
-        console.error("❌ Erro ao gerar pagamento:", erro);
-        return res.status(500).json({ error: "Falha ao gerar o pagamento." });
-    }
+app.post('/api/pagar', (req, res) => {
+    return res.status(410).json({ error: 'O checkout online foi encerrado. Use “Fazer Pedido” para conversar com a loja pelo WhatsApp.' });
 });
 
-
-// ==========================================
-// ROTA "RADAR" PARA O FRONTEND VERIFICAR O PIX
-// ==========================================
-app.get('/api/pagamento/status/:id', async (req, res) => {
-    try {
-        const resposta = await fetch(`https://api.mercadopago.com/v1/payments/${req.params.id}`, {
-            headers: { 'Authorization': `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN}` }
-        });
-        const dados = await resposta.json();
-        res.json({ status: dados.status });
-    } catch (erro) {
-        res.status(500).json({ error: "Erro ao verificar status" });
-    }
+app.get('/api/pagamento/status/:id', (req, res) => {
+    return res.status(410).json({ error: 'Não há pagamentos online neste fluxo de pedidos.' });
 });
-
-
-
 // Compras e vendas do usuário autenticado na mesma listagem.
 app.get('/api/meus-pedidos', verificarToken, async (req, res) => {
     try {
@@ -2655,40 +2470,221 @@ app.get('/api/meus-pedidos', verificarToken, async (req, res) => {
     }
 });
 
-// Carteira diária: consulta somente vendas aprovadas da loja autenticada.
-// Os pedidos permanecem no banco; a janela de data renova a lista a cada dia.
+// Cria um único pedido multi-item para produtos de uma mesma loja e devolve o link WhatsApp.
+app.post('/api/pedidos/whatsapp', verificarToken, exigirPermissao(['cliente']), async (req, res) => {
+    try {
+        const idCliente = String(req.user?.id || req.user?._id || '').trim();
+        if (!mongoose.Types.ObjectId.isValid(idCliente)) {
+            return res.status(401).json({ error: 'Sessão do cliente inválida. Entre novamente.' });
+        }
+
+        const linhasRecebidas = Array.isArray(req.body?.itens) ? req.body.itens : [];
+        if (!linhasRecebidas.length || linhasRecebidas.length > 30) {
+            return res.status(400).json({ error: 'O pedido precisa ter entre 1 e 30 itens.' });
+        }
+
+        const linhasAgrupadas = new Map();
+        for (const linha of linhasRecebidas) {
+            const idProduto = String(linha?.produtoId || linha?.idProduto || '').trim();
+            const quantidade = Number(linha?.quantidade ?? 1);
+            const opcaoSelecionada = String(linha?.opcaoSelecionada || '').trim();
+            if (!mongoose.Types.ObjectId.isValid(idProduto) || !Number.isSafeInteger(quantidade) || quantidade < 1 || quantidade > 99) {
+                return res.status(400).json({ error: 'Há um produto ou uma quantidade inválida no pedido.' });
+            }
+            const chaveLinha = `${idProduto}:${opcaoSelecionada.toLocaleLowerCase('pt-BR')}`;
+            const existente = linhasAgrupadas.get(chaveLinha);
+            if (existente) {
+                existente.quantidade += quantidade;
+                if (existente.quantidade > 99) {
+                    return res.status(400).json({ error: 'A quantidade máxima por produto é 99 unidades.' });
+                }
+            }
+            else linhasAgrupadas.set(chaveLinha, { idProduto, quantidade, opcaoSelecionada: opcaoSelecionada || null });
+        }
+
+        const linhasSolicitadas = [...linhasAgrupadas.values()];
+        const idsProdutosUnicos = [...new Set(linhasSolicitadas.map((linha) => linha.idProduto))];
+        const produtos = await Produto.find({ _id: { $in: idsProdutosUnicos } }).lean();
+        if (produtos.length !== idsProdutosUnicos.length) {
+            return res.status(404).json({ error: 'Um ou mais produtos não estão mais disponíveis.' });
+        }
+
+        const produtosPorId = new Map(produtos.map((produto) => [String(produto._id), produto]));
+        let lojaPedido = null;
+        const itensPedido = [];
+        let totalCentavos = 0n;
+
+        for (const linha of linhasSolicitadas) {
+            const produto = produtosPorId.get(linha.idProduto);
+            if (!produto) return res.status(404).json({ error: 'Produto não encontrado.' });
+            const idLojaProduto = String(produto.idLoja || '').trim();
+            let lojaProduto = mongoose.Types.ObjectId.isValid(idLojaProduto)
+                ? await Usuario.findOne({ _id: idLojaProduto, tipo: 'loja' })
+                : null;
+            if (!lojaProduto && produto.nomeLoja) {
+                lojaProduto = await Usuario.findOne({ tipo: 'loja', nome: String(produto.nomeLoja).trim() })
+                    .collation({ locale: 'pt', strength: 1 });
+            }
+            if (!lojaProduto) {
+                return res.status(409).json({ error: `Não foi possível identificar a loja responsável por “${produto.titulo || 'este produto'}”.` });
+            }
+            if (lojaPedido && String(lojaPedido._id) !== String(lojaProduto._id)) {
+                return res.status(409).json({ error: 'Um pedido só pode incluir produtos de uma única loja. Limpe o carrinho para iniciar um pedido com outra loja.' });
+            }
+            lojaPedido = lojaProduto;
+
+            const precoUnitarioCentavos = valorParaCentavos(String(produto.preco));
+            const subtotalCentavos = precoUnitarioCentavos * BigInt(linha.quantidade);
+            totalCentavos += subtotalCentavos;
+            if (totalCentavos > BigInt(Number.MAX_SAFE_INTEGER)) {
+                return res.status(400).json({ error: 'O valor total excede o limite permitido.' });
+            }
+            itensPedido.push({
+                idProduto: String(produto._id),
+                nomeProduto: String(produto.titulo || 'Produto'),
+                quantidade: linha.quantidade,
+                opcaoSelecionada: linha.opcaoSelecionada,
+                precoUnitario: Number(centavosParaDecimal(precoUnitarioCentavos)),
+                subtotal: Number(centavosParaDecimal(subtotalCentavos)),
+                imagemProduto: Array.isArray(produto.imagens) ? String(produto.imagens[0] || '') : ''
+            });
+        }
+
+        const telefoneLoja = String(lojaPedido.telefone || '').replace(/\D/g, '');
+        let telefoneWhatsApp = telefoneLoja;
+        if (telefoneWhatsApp.startsWith('0')) telefoneWhatsApp = telefoneWhatsApp.replace(/^0+/, '');
+        if (!telefoneWhatsApp.startsWith('55')) telefoneWhatsApp = `55${telefoneWhatsApp}`;
+        if (!/^55\d{10,11}$/.test(telefoneWhatsApp)) {
+            return res.status(409).json({ error: 'A loja ainda não cadastrou um WhatsApp de vendas válido. Avise a loja para atualizar o perfil.' });
+        }
+
+        const cliente = await Usuario.findById(idCliente).select('nome').lean();
+        if (!cliente) return res.status(404).json({ error: 'Cliente não encontrado.' });
+        const primeiroItem = itensPedido[0];
+        const pedido = new Pedido({
+            tipoPedido: 'whatsapp',
+            statusCompra: 'Iniciado no WhatsApp',
+            idProduto: primeiroItem.idProduto,
+            nomeProduto: itensPedido.map((item) => item.nomeProduto).join(' + '),
+            idLoja: String(lojaPedido._id),
+            lojaDona: String(lojaPedido.nome || ''),
+            idCliente: String(cliente._id),
+            nomeCliente: String(cliente.nome || req.user.nome || 'Cliente'),
+            valorTotal: Number(centavosParaDecimal(totalCentavos)),
+            valorProduto: Number(centavosParaDecimal(totalCentavos)),
+            valorFrete: 0,
+            quantidade: itensPedido.reduce((soma, item) => soma + item.quantidade, 0),
+            opcaoSelecionada: itensPedido.length === 1 ? itensPedido[0].opcaoSelecionada : null,
+            imagemProduto: primeiroItem.imagemProduto,
+            itensPedido,
+            statusEntrega: 'Aguardando Envio'
+        });
+        await pedido.save();
+
+        const valorFormatado = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+            .format(Number(centavosParaDecimal(totalCentavos)));
+        const linhasMensagem = itensPedido.map((item) =>
+            `• ${item.nomeProduto}${item.opcaoSelecionada ? ` (${item.opcaoSelecionada})` : ''} — ${item.quantidade} un. — ${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.subtotal)}`
+        );
+        const mensagemWhatsApp = [
+            `Olá! Quero fazer o pedido #${pedido._id}.`,
+            '',
+            ...linhasMensagem,
+            '',
+            `Total dos produtos: ${valorFormatado}`,
+            'Gostaria de combinar a entrega e os próximos passos.'
+        ].join('\n');
+        const whatsappUrl = `https://wa.me/${telefoneWhatsApp}?text=${encodeURIComponent(mensagemWhatsApp)}`;
+        return res.status(201).json({ success: true, pedido, whatsappUrl });
+    } catch (erro) {
+        console.error('Erro ao criar pedido para WhatsApp:', erro);
+        return res.status(500).json({ error: 'Não foi possível registrar o pedido. Tente novamente.' });
+    }
+});
+
+// Cliente e loja podem registrar o resultado da negociação feita no WhatsApp.
+app.put('/api/pedidos/:id/confirmacao-whatsapp', verificarToken, async (req, res) => {
+    try {
+        const idUsuario = String(req.user?.id || req.user?._id || '').trim();
+        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+        const acao = String(req.body?.acao || '').trim().toLowerCase();
+        const statusDesejado = acao === 'confirmar'
+            ? 'Compra Confirmada'
+            : acao === 'cancelar' ? 'Cancelado' : '';
+        if (!statusDesejado) return res.status(400).json({ error: 'Ação inválida para este pedido.' });
+
+        const pedido = await Pedido.findOne({ _id: req.params.id, tipoPedido: 'whatsapp' });
+        if (!pedido) return res.status(404).json({ error: 'Pedido via WhatsApp não encontrado.' });
+
+        const ehCliente = String(pedido.idCliente) === idUsuario;
+        let ehLojista = false;
+        if (String(req.user?.tipo || '').trim().toLowerCase() === 'loja') {
+            const loja = await buscarLojaDoToken(req.user);
+            ehLojista = Boolean(loja && String(loja._id) === String(pedido.idLoja));
+        }
+        if (!ehCliente && !ehLojista) {
+            return res.status(403).json({ error: 'Somente o cliente do pedido ou a loja responsável pode atualizar esta compra.' });
+        }
+
+        const statusAtual = String(pedido.statusCompra || 'Iniciado no WhatsApp');
+        if (statusAtual === statusDesejado) return res.json({ success: true, pedido });
+        if (statusAtual !== 'Iniciado no WhatsApp') {
+            return res.status(409).json({ error: `Este pedido já foi marcado como “${statusAtual}”.` });
+        }
+
+        const camposCompra = { statusCompra: statusDesejado };
+        if (statusDesejado === 'Compra Confirmada') {
+            camposCompra.dataConfirmacaoCompra = new Date();
+            camposCompra.usuarioConfirmacaoCompra = idUsuario;
+        } else {
+            camposCompra.dataCancelamentoCompra = new Date();
+        }
+        const pedidoAtualizado = await Pedido.findOneAndUpdate(
+            { _id: pedido._id, tipoPedido: 'whatsapp', statusCompra: 'Iniciado no WhatsApp' },
+            { $set: camposCompra },
+            { returnDocument: 'after' }
+        );
+        if (!pedidoAtualizado) {
+            const estadoFinal = await Pedido.findById(pedido._id).select('statusCompra').lean();
+            if (estadoFinal?.statusCompra === statusDesejado) {
+                return res.json({ success: true, pedido: { ...pedido.toObject(), statusCompra: statusDesejado } });
+            }
+            return res.status(409).json({ error: `Este pedido já foi marcado como “${estadoFinal?.statusCompra || 'atualizado'}”.` });
+        }
+        return res.json({ success: true, pedido: pedidoAtualizado });
+    } catch (erro) {
+        console.error('Erro ao atualizar confirmação do pedido WhatsApp:', erro);
+        return res.status(500).json({ error: 'Não foi possível atualizar o pedido.' });
+    }
+});
+
+// Carteira da loja: pedidos próprios, sem comissão da plataforma.
 app.get('/api/loja/carteira/hoje', verificarToken, exigirPermissao(['loja']), async (req, res) => {
     try {
         const loja = await buscarLojaDoToken(req.user);
         if (!loja) return res.status(404).json({ error: 'Loja não encontrada.' });
 
-        const hojeSaoPaulo = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'America/Sao_Paulo',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        }).format(new Date());
-
         const pedidosHoje = await Pedido.find({
-            idLoja: String(loja._id),
-            idPagamento: { $type: 'string', $ne: '' },
-            statusRepasse: { $nin: ['concluido', 'Repasse Concluído', 'repasse concluído'] },
-            $expr: {
-                $eq: [
-                    {
-                        $dateToString: {
-                            date: '$dataCompra',
-                            format: '%Y-%m-%d',
-                            timezone: 'America/Sao_Paulo'
-                        }
-                    },
-                    hojeSaoPaulo
-                ]
-            }
+            $and: [
+                { $or: [{ idLoja: String(loja._id) }, { lojaDona: String(loja._id) }, { lojaDona: loja.nome }] },
+                { $or: [
+                    { tipoPedido: 'whatsapp', statusCompra: { $ne: 'Cancelado' } },
+                    { idPagamento: { $type: 'string', $ne: '' } }
+                ] }
+            ]
         })
-            .select('_id nomeProduto quantidade valorTotal valorProduto valorFrete dataCompra statusEntrega recebidoPeloCliente statusRepasse')
+            .select('_id tipoPedido statusCompra nomeProduto itensPedido quantidade valorTotal valorProduto valorFrete dataCompra statusEntrega recebidoPeloCliente statusRepasse idCliente nomeCliente')
             .sort({ dataCompra: -1 })
             .lean();
+
+        const idsClientes = [...new Set(pedidosHoje.map((pedido) => String(pedido.idCliente || '')))]
+            .filter((id) => mongoose.Types.ObjectId.isValid(id));
+        const clientes = idsClientes.length
+            ? await Usuario.find({ _id: { $in: idsClientes } }).select('nome').lean()
+            : [];
+        const nomesClientes = new Map(clientes.map((cliente) => [String(cliente._id), cliente.nome]));
 
         const vendas = pedidosHoje.map((pedido) => {
             let valorBrutoCentavos = null;
@@ -2709,14 +2705,18 @@ app.get('/api/loja/carteira/hoje', verificarToken, exigirPermissao(['loja']), as
             return {
                 id: String(pedido._id),
                 produto: String(pedido.nomeProduto || 'Produto'),
+                itens: Array.isArray(pedido.itensPedido) ? pedido.itensPedido : [],
                 quantidade: Number(pedido.quantidade || 1),
+                nomeCliente: String(pedido.nomeCliente || nomesClientes.get(String(pedido.idCliente)) || 'Cliente'),
                 valorBrutoCentavos: valorBrutoCentavos?.toString() ?? null,
                 valorProdutoCentavos: valorProdutoCentavos?.toString() ?? null,
                 valorFreteCentavos: valorFreteCentavos?.toString() ?? null,
                 valorLiquidoEstimadoCentavos: valorLiquidoEstimadoCentavos?.toString() ?? null,
                 dataCompra: pedido.dataCompra,
                 statusEntrega: String(pedido.statusEntrega || 'Aguardando Envio'),
-                recebidoPeloCliente: pedido.recebidoPeloCliente === true
+                recebidoPeloCliente: pedido.recebidoPeloCliente === true,
+                tipoPedido: String(pedido.tipoPedido || ''),
+                statusCompra: String(pedido.statusCompra || '')
             };
         });
 
@@ -2725,20 +2725,23 @@ app.get('/api/loja/carteira/hoje', verificarToken, exigirPermissao(['loja']), as
         const totalLiquidoEstimadoCentavos = vendas.reduce((soma, venda) =>
             soma + (venda.valorLiquidoEstimadoCentavos === null ? 0n : BigInt(venda.valorLiquidoEstimadoCentavos)), 0n);
         const totalElegivelCentavos = vendas.reduce((soma, venda) => {
-            if (!venda.recebidoPeloCliente || venda.valorLiquidoEstimadoCentavos === null) return soma;
+            const compraConfirmada = venda.tipoPedido === 'whatsapp'
+                ? venda.statusCompra === 'Compra Confirmada'
+                : venda.recebidoPeloCliente;
+            if (!compraConfirmada || venda.valorLiquidoEstimadoCentavos === null) return soma;
             return soma + BigInt(venda.valorLiquidoEstimadoCentavos);
         }, 0n);
 
         return res.json({
-            data: hojeSaoPaulo,
+            data: 'todos os pedidos',
             vendas,
             totalBrutoCentavos: totalBrutoCentavos.toString(),
             totalLiquidoEstimadoCentavos: totalLiquidoEstimadoCentavos.toString(),
             totalElegivelCentavos: totalElegivelCentavos.toString()
         });
     } catch (erro) {
-        console.error('Erro ao carregar carteira diária da loja:', erro);
-        return res.status(500).json({ error: 'Não foi possível carregar as vendas de hoje.' });
+        console.error('Erro ao carregar carteira da loja:', erro);
+        return res.status(500).json({ error: 'Não foi possível carregar as vendas da loja.' });
     }
 });
 
@@ -2946,6 +2949,10 @@ app.post('/api/webhook', express.urlencoded({ extended: true }), express.json(),
         if (!pagamentoId || !['payment', 'payment.created', 'payment.updated'].includes(tipoEvento)) {
             console.warn('[Webhook Mercado Pago] Notificação ignorada por tipo ou ID não reconhecido.');
             return res.status(200).send('Evento ignorado.');
+        }
+        if (!process.env.MERCADOPAGO_ACCESS_TOKEN) {
+            console.warn('[Webhook Mercado Pago] Evento legado recebido sem credencial; nenhum pedido foi alterado.');
+            return res.status(503).send('Integração legada indisponível.');
         }
 
         // Confirma o estado diretamente com o Mercado Pago; o conteúdo do webhook

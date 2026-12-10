@@ -15,8 +15,6 @@ const statusFinanceiro = document.getElementById('status-financeiro');
 const botaoAtualizar = document.getElementById('btn-atualizar');
 const contadorPendentes = document.getElementById('contador-pendentes');
 const contadorHistorico = document.getElementById('contador-historico');
-const TAXA_COMISSAO_PERCENTUAL = 2;
-const PERCENTUAL_REPASSE_LOJISTA = 100 - TAXA_COMISSAO_PERCENTUAL;
 let tokenAdmin = '';
 let pedidosFinanceiros = [];
 let carregandoRepasses = false;
@@ -90,7 +88,7 @@ function calcularValorLiquidoCentavos(pedido) {
     if (totalCentavos === null || freteCentavos === null || produtoCentavos === null
         || produtoCentavos < 0n || freteCentavos < 0n
         || produtoCentavos + freteCentavos !== totalCentavos) return null;
-    return (produtoCentavos * BigInt(PERCENTUAL_REPASSE_LOJISTA) + 50n) / 100n + freteCentavos;
+    return produtoCentavos + freteCentavos;
 }
 
 function agruparPedidosPorLoja(pedidos) {
@@ -115,7 +113,7 @@ function agruparPedidosPorLoja(pedidos) {
 
         const valorBruto = obterValorBrutoValido(pedido);
         const valorLiquidoCentavos = valorBruto === null ? null : calcularValorLiquidoCentavos(pedido);
-        if (valorLiquidoCentavos !== null && pedido.recebidoPeloCliente === true) {
+        if (valorLiquidoCentavos !== null && (pedido.recebidoPeloCliente === true || pedido.statusCompra === 'Compra Confirmada')) {
             grupo.totalLiquidoCentavos += valorLiquidoCentavos;
         }
         grupo.pedidos.push({ ...pedido, valorLiquidoCentavos });

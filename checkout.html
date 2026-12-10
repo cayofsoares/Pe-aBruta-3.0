@@ -3,61 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pagamento Seguro | PEÇA BRUTA</title>
+    <meta name="theme-color" content="#0b0b0b">
+    <title>Pedido pelo WhatsApp | PEÇA BRUTA</title>
     <link rel="stylesheet" href="css/checkout.css">
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Inter:wght@400;600;900&display=swap" rel="stylesheet">
-    <!-- SDK OBRIGATÓRIO DO MERCADO PAGO -->
-    <script src="https://sdk.mercadopago.com/js/v2"></script>
 </head>
 <body>
-   
-   
-     <div class="checkout-wrapper">
-        <div class="resumo-pedido">
-            <h2>Resumo do Pedido</h2>
-            <h3 id="nomeProdutoTela">Carregando Produto...</h3>
-            <div class="resumo-frete-linha"><span>Produtos</span><strong id="subtotalProdutosTela">R$ 0,00</strong></div>
-            <div class="resumo-frete-linha"><span>Entrega</span><strong id="freteTotalTela">Informe o CEP</strong></div>
-            <div id="freteLojasDetalhe" class="frete-lojas-detalhe" aria-live="polite"></div>
-            <div class="resumo-total-linha"><span>Total</span><strong class="preco-destaque" id="precoProdutoTela">R$ 0,00</strong></div>
-            <p id="statusFreteCheckout" class="status-frete-checkout" aria-live="polite">Informe o CEP de entrega para calcular o frete estimado de cada loja.</p>
+    <main class="checkout-wrapper" style="max-width:680px;margin:8vh auto;padding:32px;border:1px solid #333;border-radius:14px;background:#111;color:#fff;text-align:center;">
+        <h1 style="font-family:Orbitron,sans-serif;color:#ff4d00;">Pedido pelo WhatsApp</h1>
+        <p style="line-height:1.7;color:#ccc;">A Peça Bruta não processa pagamentos online. Para fazer seu pedido, volte ao produto ou ao carrinho e toque em <strong>Fazer Pedido</strong>. O pedido ficará registrado e a conversa com a loja abrirá no WhatsApp.</p>
+        <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:24px;">
+            <a href="carrinho.html" style="padding:12px 18px;border-radius:7px;background:#ff4d00;color:#fff;text-decoration:none;font-weight:800;">Voltar ao carrinho</a>
+            <a href="feed.html" style="padding:12px 18px;border:1px solid #555;border-radius:7px;color:#fff;text-decoration:none;font-weight:700;">Ver produtos</a>
         </div>
-
-       <section class="endereco-entrega" aria-labelledby="tituloEnderecoEntrega">
-           <h2 id="tituloEnderecoEntrega">Endereço de entrega</h2>
-            <div style="display:flex; flex-direction:column; gap:14px;">
-                <div style="display:flex; gap:14px; align-items:flex-end;">
-                    <div style="flex:7; min-width:0; display:flex; flex-direction:column; gap:7px;">
-                        <label for="enderecoRua" style="color:#ddd; font-size:12px; font-weight:600;">Rua</label>
-                        <input id="enderecoRua" name="rua" type="text" autocomplete="address-line1" required style="box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #3a3a3a; border-radius:8px; background:#1a1a1a; color:#fff; font:inherit;">
-                    </div>
-                    <div style="flex:3; min-width:0; display:flex; flex-direction:column; gap:7px;">
-                        <label for="enderecoNumero" style="color:#ddd; font-size:12px; font-weight:600;">Número</label>
-                        <input id="enderecoNumero" name="numero" type="text" autocomplete="address-line2" required style="box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #3a3a3a; border-radius:8px; background:#1a1a1a; color:#fff; font:inherit;">
-                    </div>
-                </div>
-                <div style="display:flex; flex-direction:column; gap:7px;">
-                    <label for="enderecoBairro" style="color:#ddd; font-size:12px; font-weight:600;">Bairro</label>
-                    <input id="enderecoBairro" name="bairro" type="text" required style="box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #3a3a3a; border-radius:8px; background:#1a1a1a; color:#fff; font:inherit;">
-                </div>
-                <div style="display:flex; gap:14px; align-items:flex-end;">
-                    <div style="flex:2; min-width:0; display:flex; flex-direction:column; gap:7px;">
-                        <label for="enderecoCep" style="color:#ddd; font-size:12px; font-weight:600;">CEP</label>
-                        <input id="enderecoCep" name="cep" type="text" inputmode="numeric" autocomplete="postal-code" required style="box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #3a3a3a; border-radius:8px; background:#1a1a1a; color:#fff; font:inherit;">
-                    </div>
-                    <div style="flex:3; min-width:0; display:flex; flex-direction:column; gap:7px;">
-                        <label for="enderecoCidade" style="color:#ddd; font-size:12px; font-weight:600;">Cidade</label>
-                        <input id="enderecoCidade" name="cidade" type="text" autocomplete="address-level2" required style="box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #3a3a3a; border-radius:8px; background:#1a1a1a; color:#fff; font:inherit;">
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- REMOVA TODA A SUA CAIXA "Meios de Pagamento" e o botão "Pagar" azul falso -->
-        <!-- Mantenha APENAS esta div vazia: -->
-        <div id="paymentBrick_container"></div>
-    </div>
-
+    </main>
     <script src="JS/checkout.js"></script>
 </body>
 </html>

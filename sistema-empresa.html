@@ -25,6 +25,8 @@
 
             <div class="nav-group">
                 <button class="nav-btn active" type="button"><i class="fas fa-store"></i> Perfil da Empresa</button>
+                <a id="linkPedidosLoja" class="nav-btn" href="#pedidos-whatsapp"><i class="fas fa-box-open"></i> Pedidos recebidos</a>
+                <a id="linkCarteiraLoja" class="nav-btn" href="carteira-lojista.html"><i class="fas fa-wallet"></i> Minha Carteira</a>
             </div>
 
             <button class="nav-btn btn-logout" onclick="logout()"><i class="fas fa-sign-out-alt"></i> SAIR DO PAINEL</button>
@@ -35,21 +37,24 @@
             <div class="header-top">
                 <div class="user-greeting">
                     <h1>BEM-VINDO, <span id="headerLojaNome" style="color: var(--primary);">LOJISTA</span></h1>
-                    <p>Gerencie as informações e a Chave PIX da sua empresa.</p>
+                    <p>Gerencie o perfil, o WhatsApp de vendas e os pedidos da sua loja.</p>
                 </div>
-                <a href="feed.html" class="btn-link"><i class="fas fa-external-link-alt"></i> Ver Loja Pública</a>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                    <a id="linkPedidosLojaTopo" href="#pedidos-whatsapp" class="btn-link"><i class="fas fa-box-open"></i> Pedidos recebidos</a>
+                    <a id="linkCarteiraLojaTopo" href="carteira-lojista.html" class="btn-link"><i class="fas fa-wallet"></i> Minha Carteira</a>
+                    <a href="feed.html" class="btn-link"><i class="fas fa-external-link-alt"></i> Ver Loja Pública</a>
+                </div>
             </div>
 
             <section id="perfil" class="section active">
                 <div class="section-title">Perfil da Empresa</div>
                 <div class="glass-card" style="max-width:900px; margin-bottom:24px; padding:24px; border:1px solid rgba(255,100,70,0.34); border-left:4px solid #ff5a36; background:linear-gradient(145deg, rgba(55,24,20,0.96), rgba(27,18,17,0.98)); box-shadow:0 14px 36px rgba(0,0,0,0.24); color:#f0d7d1; font-size:14px; line-height:1.8;">
                     <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px; color:#ff8b70; font-family:'Orbitron',sans-serif; font-size:14px; font-weight:700;">
-                        <i class="fas fa-shield-alt" aria-hidden="true"></i>
-                        <span>Liberação de Repasses e Segurança</span>
+                        <i class="fas fa-handshake" aria-hidden="true"></i>
+                        <span>Pedidos diretos, sem comissão</span>
                     </div>
-                    <p style="margin:0 0 12px;">Para garantir a máxima segurança em nosso marketplace, a Peça Bruta utiliza o sistema de pagamento sob custódia.</p>
-                    <p style="margin:0 0 12px;">O valor líquido das suas vendas fica protegido e é liberado para transferência (via PIX) <strong style="color:#fff;">assim que o cliente confirmar o recebimento do pedido</strong> na plataforma. Essa medida protege tanto a sua loja quanto o comprador final.</p>
-                    <p style="margin:0; color:#ffd5a8;"><strong>Atenção:</strong> Mantenha a sua Chave PIX sempre atualizada no <em>Perfil da Loja</em> para evitar atrasos na transferência após a entrega.</p>
+                    <p style="margin:0 0 12px;">A Peça Bruta não cobra comissão sobre os pedidos. Quando o cliente escolhe <strong style="color:#fff;">Fazer Pedido</strong>, registramos a solicitação e abrimos a conversa com a sua loja no WhatsApp.</p>
+                    <p style="margin:0; color:#ffd5a8;">O pagamento, o frete e a entrega são combinados diretamente entre a loja e o cliente. A <strong>Minha Carteira</strong> é um painel de acompanhamento dos pedidos registrados e confirmados; ela não recebe nem retém valores.</p>
                 </div>
                 <div class="glass-card">
                     <form onsubmit="atualizarPerfilAPI(event)">
@@ -72,16 +77,17 @@
                             </div>
                             <div class="form-group">
                                 <label>WhatsApp de Vendas</label>
-                                <input type="text" id="perfWhats" placeholder="(00) 00000-0000">
+                                <input type="tel" id="perfWhats" placeholder="(00) 00000-0000" autocomplete="tel">
+                                <small style="display:block;margin-top:6px;color:var(--text-dim);">Obrigatório para receber pedidos pelo WhatsApp. Inclua o DDD.</small>
                             </div>
                             <div class="form-group full-width">
-                                <label for="perfChavePix">Chave PIX para repasses</label>
-                                <input type="text" id="perfChavePix" placeholder="Informe a chave PIX da loja" autocomplete="off" maxlength="140" required>
-                                <small style="display:block; margin-top:6px; color:var(--text-dim);">Usaremos esta chave para os repasses manuais da loja.</small>
+                                <label for="perfChavePix">Chave PIX (opcional)</label>
+                                <input type="text" id="perfChavePix" placeholder="Informe a chave PIX da loja" autocomplete="off" maxlength="140">
+                                <small style="display:block; margin-top:6px; color:var(--text-dim);">O pagamento é combinado diretamente com o cliente no WhatsApp.</small>
                             </div>
                             <div class="form-group full-width frete-config-loja">
                                 <label for="freteCepOrigem">Frete regional dos seus anúncios</label>
-                                <p class="frete-config-ajuda">Informe o CEP de onde as peças saem e uma tarifa estimada por região. A mesma tabela vale para todos os seus produtos, inclusive anúncios já publicados. O frete informado é repassado integralmente à loja; a comissão de 5% continua incidindo sobre o valor dos produtos.</p>
+                                <p class="frete-config-ajuda">Informe o CEP de origem e valores estimados por região como referência para a conversa. No pedido via WhatsApp, o frete e a entrega são combinados diretamente com o cliente; o valor exibido no pedido soma apenas os produtos.</p>
                                 <label for="freteCepOrigem">CEP de origem da loja</label>
                                 <input type="text" id="freteCepOrigem" inputmode="numeric" autocomplete="postal-code" maxlength="9" placeholder="00000-000">
                                 <div class="frete-tarifas-grid">
@@ -102,7 +108,7 @@
                                         <input type="number" id="freteOutrasRegioes" min="0" step="0.01" placeholder="0,00">
                                     </div>
                                 </div>
-                                <small class="frete-config-nota">São valores fixos estimados pela loja, não uma cotação de transportadora. Cada loja no carrinho terá uma tarifa de envio.</small>
+                                <small class="frete-config-nota">São valores estimados pela loja, não uma cotação de transportadora. No pedido via WhatsApp, o valor final do frete é combinado diretamente com o cliente.</small>
                             </div>
                             <div class="form-group full-width">
                                 <label>Biografia da Loja</label>
@@ -111,6 +117,18 @@
                         </div>
                         <button type="submit" class="btn-action" id="btnSalvarPerfil" style="margin-top: 15px;"><i class="fas fa-save"></i> SALVAR ALTERAÇÕES</button>
                     </form>
+                </div>
+
+                <div id="pedidos-whatsapp" class="glass-card" style="max-width:900px;margin-top:24px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                        <div>
+                            <h2 style="margin:0 0 6px;">Pedidos recebidos</h2>
+                            <p style="margin:0;color:var(--text-dim);">Acompanhe os pedidos iniciados pelos clientes no WhatsApp e confirme o resultado da negociação.</p>
+                        </div>
+                        <button type="button" class="btn-action" id="btnAtualizarPedidosLoja"><i class="fas fa-rotate"></i> Atualizar</button>
+                    </div>
+                    <p id="statusPedidosLoja" role="status" aria-live="polite" style="margin:16px 0;color:var(--text-dim);">Carregando pedidos…</p>
+                    <div id="listaPedidosLoja"></div>
                 </div>
             </section>
 

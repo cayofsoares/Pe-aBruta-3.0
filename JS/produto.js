@@ -436,13 +436,24 @@ function apiFetch(url, options = {}) {
         }
 
         // --- SISTEMA DE CARRINHO (Ações preservadas) ---
+       function obterCarrinhoSessao() {
+            try {
+                const itens = JSON.parse(sessionStorage.getItem('carrinho') || '[]');
+                return Array.isArray(itens) ? itens : [];
+            } catch (erro) {
+                return [];
+            }
+        }
+
        function verificarEstadoCarrinho() {
-            let carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
+            let carrinho = obterCarrinhoSessao();
             const btnRemove = document.getElementById('btnRemoveCart');
             const btnAdd = document.getElementById('btnCartAction');
             
             // Verifica se a peça atual está no carrinho e em qual posição
-            let indexExistente = carrinho.findIndex(item => item.titulo === pecaAtual.titulo);
+            let idProdutoAtual = String(pecaAtual._id || pecaAtual.id || '');
+            let indexExistente = carrinho.findIndex(item => String(item._id || item.id || '') === idProdutoAtual
+                && (item.opcaoSelecionada || '') === (window.opcaoSelecionadaParaCompra || ''));
 
             // =================================================================
             // MÁGICA: Cria um botão "Ir para o Carrinho" dinamicamente (se não existir)
@@ -496,8 +507,67 @@ function apiFetch(url, options = {}) {
         // 🛡️ SISTEMA DE PROTEÇÃO DE ACESSO (LOGIN OBRIGATÓRIO)
         // ========================================================
         function clienteEstaLogado() {
-            // Usamos a sua própria função que já valida o token de forma segura!
-            return !!getTokenSeguro();
+            return Boolean(getTokenAutenticacao());
+        }
+
+        function chaveLojaProduto(produto) {
+            const identificador = produto?.idLoja || produto?.lojistaId || produto?.lojaId;
+            if (identificador) return `id:${String(identificador).trim().toLowerCase()}`;
+            return `nome:${String(produto?.nomeLoja || produto?.loja || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()}`;
+        }
+
+        function mostrarAvisoPedido(mensagem, tipo = 'info') {
+            let aviso = document.getElementById('aviso-fluxo-pedido');
+            if (!aviso) {
+                aviso = document.createElement('div');
+                aviso.id = 'aviso-fluxo-pedido';
+                aviso.setAttribute('role', 'status');
+                aviso.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:10020;max-width:min(420px,calc(100vw - 40px));padding:15px 18px;border:1px solid #ff4d00;border-radius:10px;background:#171717;color:#fff;box-shadow:0 12px 36px #0009;font:600 14px Inter,sans-serif;line-height:1.5;';
+                document.body.appendChild(aviso);
+            }
+            aviso.style.borderColor = tipo === 'error' ? '#ff6464' : '#ff4d00';
+            aviso.textContent = mensagem;
+            clearTimeout(aviso._timer);
+            aviso._timer = setTimeout(() => aviso.remove(), 4500);
+        }
+
+        function adicionarItemValidadoAoCarrinho(itemNovo) {
+            const carrinho = obterCarrinhoSessao();
+            const chaveLojaNova = chaveLojaProduto(itemNovo);
+            const lojaDiferente = carrinho.some(item => chaveLojaProduto(item) !== chaveLojaNova);
+            if (lojaDiferente) {
+                const modalAnterior = document.getElementById('modal-carrinho-outra-loja');
+                if (modalAnterior) modalAnterior.remove();
+                const modal = document.createElement('div');
+                modal.id = 'modal-carrinho-outra-loja';
+                modal.style.cssText = 'position:fixed;inset:0;z-index:10010;display:flex;align-items:center;justify-content:center;padding:20px;background:#000b;backdrop-filter:blur(5px);';
+                modal.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="titulo-carrinho-loja" style="width:min(460px,100%);padding:26px;border:1px solid #444;border-top:3px solid #ff4d00;border-radius:12px;background:#151515;color:#fff;box-shadow:0 20px 60px #000a;font-family:Inter,sans-serif;">
+                    <h2 id="titulo-carrinho-loja" style="margin:0 0 10px;font:800 18px Orbitron,sans-serif;">Seu carrinho está em outra loja</h2>
+                    <p style="margin:0 0 22px;color:#c8c8c8;line-height:1.6;">Cada pedido é fechado com uma única loja. Quer limpar o carrinho atual e iniciar um pedido nesta loja?</p>
+                    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;">
+                        <button type="button" id="manter-carrinho-atual" style="padding:11px 14px;border:1px solid #555;border-radius:7px;background:#222;color:#fff;font-weight:700;cursor:pointer;">Manter carrinho</button>
+                        <button type="button" id="limpar-e-iniciar-pedido" style="padding:11px 14px;border:0;border-radius:7px;background:#ff4d00;color:#fff;font-weight:800;cursor:pointer;">Limpar e iniciar pedido</button>
+                    </div>
+                </section>`;
+                document.body.appendChild(modal);
+                modal.querySelector('#manter-carrinho-atual').addEventListener('click', () => modal.remove());
+                modal.querySelector('#limpar-e-iniciar-pedido').addEventListener('click', () => {
+                    sessionStorage.setItem('carrinho', JSON.stringify([itemNovo]));
+                    modal.remove();
+                    verificarEstadoCarrinho();
+                    mostrarAvisoPedido('Carrinho atualizado para a loja deste produto.');
+                });
+                modal.addEventListener('click', (evento) => { if (evento.target === modal) modal.remove(); });
+                return false;
+            }
+
+            const idNovo = String(itemNovo._id || itemNovo.id || '');
+            const existente = carrinho.find(item => String(item._id || item.id || '') === idNovo
+                && (item.opcaoSelecionada || '') === (itemNovo.opcaoSelecionada || ''));
+            if (existente) existente.quantidade = (Number(existente.quantidade) || 1) + 1;
+            else carrinho.push(itemNovo);
+            sessionStorage.setItem('carrinho', JSON.stringify(carrinho));
+            return true;
         }
 
         function mostrarAlertaLogin() {
@@ -510,7 +580,7 @@ function apiFetch(url, options = {}) {
                         <i class="fas fa-user-lock" style="font-size: 50px; color: #ff4d00; margin-bottom: 20px;"></i>
                         <h2 style="font-family: 'Orbitron', sans-serif; color: #fff; margin-bottom: 10px; font-size: 22px;">ACESSO RESTRITO</h2>
                         <p style="color: #aaa; font-family: 'Inter', sans-serif; margin-bottom: 30px; line-height: 1.5; font-size: 14px;">
-                            Para garantir a segurança da transação, você precisa estar logado na sua conta Peça Bruta antes de comprar ou adicionar itens ao carrinho.
+                            Você precisa entrar na sua conta Peça Bruta para fazer um pedido ou adicionar itens ao carrinho.
                         </p>
                         <div style="display: flex; flex-direction: column; gap: 15px;">
                             <button onclick="window.location.href='login.html'" style="background: #ff4d00; color: #fff; border: none; padding: 14px; font-family: 'Inter', sans-serif; font-weight: 900; font-size: 14px; border-radius: 4px; cursor: pointer; transition: 0.3s;">
@@ -536,20 +606,8 @@ function apiFetch(url, options = {}) {
                 return; 
             }
 
-            let carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
-            
-            // Verifica se a peça JÁ ESTÁ no carrinho
-            let indexExistente = carrinho.findIndex(item => item.titulo === pecaAtual.titulo);
-
-            if (indexExistente !== -1) {
-                carrinho[indexExistente].quantidade = (carrinho[indexExistente].quantidade || 1) + 1;
-            } else {
-                let novoItem = { ...pecaAtual }; 
-                novoItem.quantidade = 1;
-                carrinho.push(novoItem);
-            }
-
-            sessionStorage.setItem('carrinho', JSON.stringify(carrinho));
+            const novoItem = { ...pecaAtual, quantidade: 1, opcaoSelecionada: window.opcaoSelecionadaParaCompra || null };
+            if (!adicionarItemValidadoAoCarrinho(novoItem)) return;
             
             const btn = document.getElementById('btnCartAction');
             const textoOriginal = btn.innerHTML; 
@@ -570,9 +628,10 @@ function apiFetch(url, options = {}) {
         }
 
         function removerDoCarrinho() {
-            let carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
-            
-            let indexExistente = carrinho.findIndex(item => item.titulo === pecaAtual.titulo);
+            let carrinho = obterCarrinhoSessao();
+            const idAtual = String(pecaAtual._id || pecaAtual.id || '');
+            let indexExistente = carrinho.findIndex(item => String(item._id || item.id || '') === idAtual
+                && (item.opcaoSelecionada || '') === (window.opcaoSelecionadaParaCompra || ''));
 
             if (indexExistente !== -1) {
                 if (carrinho[indexExistente].quantidade > 1) {
@@ -586,48 +645,34 @@ function apiFetch(url, options = {}) {
             verificarEstadoCarrinho(); 
         }
 
-        function irParaCheckout() {
-            // 1. BARREIRA DE AUTENTICAÇÃO: Se não estiver logado, bloqueia o "Comprar Agora"!
+        async function fazerPedido() {
             if (!clienteEstaLogado()) {
                 mostrarAlertaLogin();
                 return; 
             }
 
-            // Proteção da variação também no botão "Comprar Agora"
             if (pecaAtual.opcoes && pecaAtual.opcoes.length > 0 && !window.opcaoSelecionadaParaCompra) {
-                alert("Por favor, selecione uma variação antes de finalizar a compra!");
+                mostrarAvisoPedido('Selecione uma variação antes de fazer o pedido.', 'error');
                 return;
             }
-
-            let carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
-            
-            let indexExistente = carrinho.findIndex(item => 
-                item.titulo === pecaAtual.titulo && 
-                item.opcaoSelecionada === window.opcaoSelecionadaParaCompra
-            );
-
-            if (indexExistente === -1) {
-                let novoItem = { ...pecaAtual };
-                novoItem.quantidade = 1;
-                novoItem.opcaoSelecionada = window.opcaoSelecionadaParaCompra || null;
-                carrinho.push(novoItem);
-                sessionStorage.setItem('carrinho', JSON.stringify(carrinho));
+            const token = getTokenAutenticacao();
+            const idProduto = String(pecaAtual._id || pecaAtual.id || '');
+            const abaWhatsApp = window.open('about:blank', '_blank');
+            if (abaWhatsApp) abaWhatsApp.opener = null;
+            try {
+                const resposta = await apiFetch(`${API_URL}/pedidos/whatsapp`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ itens: [{ produtoId: idProduto, quantidade: 1, opcaoSelecionada: window.opcaoSelecionadaParaCompra || null }] })
+                });
+                const dados = await resposta.json().catch(() => ({}));
+                if (!resposta.ok) throw new Error(dados.error || 'Não foi possível registrar o pedido.');
+                if (abaWhatsApp) abaWhatsApp.location.href = dados.whatsappUrl;
+                else window.location.href = dados.whatsappUrl;
+            } catch (erro) {
+                if (abaWhatsApp) abaWhatsApp.close();
+                mostrarAvisoPedido(erro.message || 'Não foi possível iniciar o pedido.', 'error');
             }
-
-            let totalParaPagar = 0;
-            carrinho.forEach(item => {
-                let valorBruto = item.preco && item.preco.$numberDecimal ? item.preco.$numberDecimal : item.preco;
-                let precoNumerico = parseFloat(valorBruto) || 0;
-                let qtd = item.quantidade || 1;
-                totalParaPagar += (precoNumerico * qtd);
-            });
-
-            sessionStorage.setItem('valor_final_pagamento', totalParaPagar.toFixed(2)); 
-            sessionStorage.setItem('checkoutId', pecaAtual._id); 
-            sessionStorage.setItem('checkoutNome', pecaAtual.titulo); 
-            sessionStorage.setItem('checkoutPreco', totalParaPagar.toFixed(2)); 
-            
-            window.location.href = 'checkout.html';
         }
 
         // Redireciona a conversa para o chat real da plataforma.

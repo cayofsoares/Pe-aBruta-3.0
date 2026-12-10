@@ -19,25 +19,25 @@
         <section class="wallet-intro">
             <p class="wallet-eyebrow">ÁREA DA LOJA</p>
             <h1>MINHA <span>CARTEIRA</span></h1>
-            <p class="wallet-description">Acompanhe as vendas aprovadas da sua loja e os valores estimados do dia.</p>
+            <p class="wallet-description">Acompanhe somente os pedidos registrados para a sua loja e o valor confirmado das negociações.</p>
         </section>
 
         <aside class="wallet-notice" role="note">
             <i class="fas fa-circle-info" aria-hidden="true"></i>
-            <p>Se uma venda aparecer aqui, o pagamento foi aprovado e o pedido foi registrado. A estimativa considera 98% do valor dos produtos mais 100% do frete cadastrado pela loja, somados em centavos. O total elegível considera pedidos cujo recebimento foi confirmado pelo cliente. A carteira não confirma que o dinheiro esteja separado para a loja nem garante transferência até as 17h. O repasse só deve ser marcado como concluído após a confirmação do crédito.</p>
+            <p>O valor mostrado corresponde a 100% dos produtos registrados, sem comissão da Peça Bruta. Pedidos via WhatsApp entram no total confirmado quando o cliente ou a loja confirma a compra. A carteira é um controle de pedidos: o pagamento, o frete e a entrega são combinados diretamente entre as partes e não são processados nem retidos pela plataforma.</p>
         </aside>
 
         <section class="wallet-summary" aria-label="Resumo das vendas de hoje">
             <article class="summary-card">
-                <span>Vendas pendentes de hoje</span>
+                <span>Pedidos ativos</span>
                 <strong id="wallet-count">0</strong>
             </article>
             <article class="summary-card">
-                <span>Total bruto pendente de hoje</span>
+                <span>Valor dos pedidos ativos</span>
                 <strong id="wallet-gross">R$ 0,00</strong>
             </article>
             <article class="summary-card summary-highlight">
-                <span>Líquido elegível após confirmação</span>
+                <span>Valor confirmado para a loja (100%)</span>
                 <strong id="wallet-eligible">R$ 0,00</strong>
             </article>
         </section>
@@ -45,14 +45,14 @@
         <section class="wallet-sales-section" aria-labelledby="tituloVendasDia">
             <div class="wallet-section-heading">
                 <div>
-                    <p class="wallet-eyebrow">PEDIDOS APROVADOS</p>
-                    <h2 id="tituloVendasDia">Vendas de hoje</h2>
+                    <p class="wallet-eyebrow">PEDIDOS REGISTRADOS</p>
+                    <h2 id="tituloVendasDia">Pedidos da sua loja</h2>
                 </div>
                 <button id="wallet-refresh" class="wallet-refresh" type="button">
                     <i class="fas fa-rotate" aria-hidden="true"></i> Atualizar
                 </button>
             </div>
-            <p id="wallet-status" class="wallet-status" role="status" aria-live="polite">Carregando suas vendas…</p>
+            <p id="wallet-status" class="wallet-status" role="status" aria-live="polite">Carregando os pedidos da sua loja…</p>
             <div id="wallet-sales" class="wallet-sales"></div>
             <p class="wallet-updated" id="wallet-updated"></p>
         </section>

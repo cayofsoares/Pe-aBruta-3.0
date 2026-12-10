@@ -1,13 +1,46 @@
-let totalGlobal = 0; 
+const API_URL = 'https://pe-abruta-3-0.onrender.com/api';
+let totalGlobal = 0;
 
 function obterTokenSessao() {
     let usuarioSalvo = {};
-    try {
-        usuarioSalvo = JSON.parse(sessionStorage.getItem('usuario') || '{}');
-    } catch (erro) {
-        console.warn('Dados da sessão inválidos.');
-    }
+    try { usuarioSalvo = JSON.parse(sessionStorage.getItem('usuario') || '{}'); } catch (erro) { usuarioSalvo = {}; }
     return sessionStorage.getItem('token') || usuarioSalvo.token || usuarioSalvo.user?.token || '';
+}
+
+function escaparHTMLCarrinho(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+}
+
+function chaveLojaCarrinho(item) {
+    const id = item?.idLoja || item?.lojistaId || item?.lojaId;
+    if (id) return `id:${String(id).trim().toLowerCase()}`;
+    return `nome:${String(item?.nomeLoja || item?.loja || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()}`;
+}
+
+function mostrarAvisoCarrinho(mensagem, tipo = 'info') {
+    let aviso = document.getElementById('aviso-carrinho');
+    if (!aviso) {
+        aviso = document.createElement('div');
+        aviso.id = 'aviso-carrinho';
+        aviso.setAttribute('role', 'status');
+        aviso.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:10020;max-width:min(440px,calc(100vw - 40px));padding:15px 18px;border:1px solid #ff4d00;border-radius:10px;background:#171717;color:#fff;box-shadow:0 12px 36px #0009;font:600 14px Inter,sans-serif;line-height:1.5;';
+        document.body.appendChild(aviso);
+    }
+    aviso.style.borderColor = tipo === 'error' ? '#ff6464' : '#ff4d00';
+    aviso.textContent = mensagem;
+    clearTimeout(aviso._timer);
+    aviso._timer = setTimeout(() => aviso.remove(), 4500);
+}
+
+function lerItensCarrinho() {
+    try {
+        const itens = JSON.parse(sessionStorage.getItem('carrinho') || '[]');
+        return Array.isArray(itens) ? itens : [];
+    } catch (erro) {
+        return [];
+    }
 }
 
 function carregarCarrinho() {
@@ -23,89 +56,110 @@ function carregarCarrinho() {
     conteudoCarrinho.style.display = 'block';
     const container = document.getElementById('cart-items');
     const totalElement = document.getElementById('cart-total');
-    const itens = JSON.parse(sessionStorage.getItem('carrinho')) || [];
+    const itens = lerItensCarrinho();
+    const lojas = new Set(itens.map(chaveLojaCarrinho));
+    const pedidoMisturado = lojas.size > 1;
 
     if (itens.length === 0) {
-        container.innerHTML = `<p class="empty-msg" style="text-align:center; padding:50px; color:#555;">Seu carrinho está vazio.</p>`;
-        totalElement.innerText = "R$ 0,00";
+        container.innerHTML = '<p class="empty-msg" style="text-align:center;padding:50px;color:#555;">Seu carrinho está vazio.</p>';
+        totalElement.innerText = 'R$ 0,00';
         totalGlobal = 0;
         return;
     }
 
     let total = 0;
     container.innerHTML = itens.map((item, index) => {
-        
-        let valorBruto = item.preco && item.preco.$numberDecimal ? item.preco.$numberDecimal : item.preco;
-        let precoNumerico = parseFloat(valorBruto) || 0;
-        let qtd = item.quantidade || 1;
-        
-        // MÁGICA NOVA: Calcula o subtotal daquele item específico
-        let subtotalItem = precoNumerico * qtd;
-        
-        total += subtotalItem;
+        const valorBruto = item.preco && item.preco.$numberDecimal ? item.preco.$numberDecimal : item.preco;
+        const precoNumerico = Number(valorBruto) || 0;
+        const quantidade = Math.max(1, Number(item.quantidade) || 1);
+        const subtotal = precoNumerico * quantidade;
+        total += subtotal;
+        const nomeLoja = escaparHTMLCarrinho(item.nomeLoja || item.loja || 'Loja Parceira');
+        const titulo = escaparHTMLCarrinho(item.titulo || 'Produto');
+        const imagem = escaparHTMLCarrinho(item.imagens?.[0] || 'https://via.placeholder.com/150');
+        const opcao = item.opcaoSelecionada ? `<p style="color:#aaa;font-size:12px;">Opção: ${escaparHTMLCarrinho(item.opcaoSelecionada)}</p>` : '';
 
-        // Formata os preços para a tela
-        let precoUnitarioFormatado = precoNumerico.toFixed(2).replace('.', ',');
-        let subtotalFormatado = subtotalItem.toFixed(2).replace('.', ',');
-
-        let nomeDaLoja = item.nomeLoja || item.loja || "Loja Parceira";
-        let imagemSrc = (item.imagens && item.imagens.length > 0) ? item.imagens[0] : 'https://via.placeholder.com/150';
-
-        return `
-        <div class="cart-item">
-            <img src="${imagemSrc}" alt="Produto">
+        return `<article class="cart-item">
+            <img src="${imagem}" alt="${titulo}">
             <div class="item-info">
-                <h3>${item.titulo}</h3>
-                <p style="font-size: 11px; color: #888; text-transform: uppercase; margin-top: 3px;">${nomeDaLoja}</p>
-                
-                <div style="display: flex; gap: 15px; align-items: center; margin-top: 8px;">
-                    <span class="price" style="font-size: 13px; color: #aaa;">Unidade: R$ ${precoUnitarioFormatado}</span>
-                    <span style="font-size: 12px; color: #aaa; background: #222; padding: 2px 8px; border-radius: 4px;">Qtd: ${qtd}</span>
+                <h3>${titulo}</h3>
+                <p style="font-size:11px;color:#888;text-transform:uppercase;margin-top:3px;">${nomeLoja}</p>
+                ${opcao}
+                <div style="display:flex;gap:15px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+                    <span class="price" style="font-size:13px;color:#aaa;">Unidade: ${precoNumerico.toLocaleString('pt-BR', { style:'currency', currency:'BRL' })}</span>
+                    <span style="font-size:12px;color:#aaa;background:#222;padding:2px 8px;border-radius:4px;">Qtd: ${quantidade}</span>
                 </div>
-                
-                <!-- MOSTRANDO O SUBTOTAL DA LINHA PARA NÃO CONFUNDIR O CLIENTE -->
-                <div style="margin-top: 8px;">
-                    <strong style="color: #ff4d00; font-size: 16px;">Subtotal: R$ ${subtotalFormatado}</strong>
-                </div>
+                <div style="margin-top:8px;"><strong style="color:#ff4d00;font-size:16px;">Subtotal: ${subtotal.toLocaleString('pt-BR', { style:'currency', currency:'BRL' })}</strong></div>
             </div>
-            <button class="remove-btn" onclick="removerItem(${index})">🗑️</button>
-        </div>
-        `;
+            <button class="remove-btn" type="button" onclick="removerItem(${index})" aria-label="Remover ${titulo} do carrinho">🗑️</button>
+        </article>`;
     }).join('');
 
     totalGlobal = total;
     totalElement.innerText = total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const botaoPedido = document.querySelector('.btn-checkout');
+    if (botaoPedido) botaoPedido.disabled = pedidoMisturado;
+    if (pedidoMisturado) {
+        mostrarAvisoCarrinho('O carrinho contém produtos de lojas diferentes. Remova os itens até deixar apenas uma loja para fazer o pedido.', 'error');
+    }
 }
 
 function removerItem(index) {
-    let itens = JSON.parse(sessionStorage.getItem('carrinho')) || [];
+    const itens = lerItensCarrinho();
     itens.splice(index, 1);
     sessionStorage.setItem('carrinho', JSON.stringify(itens));
     carregarCarrinho();
 }
 
-function finalizarCompra() {
-    if (!obterTokenSessao()) {
-        carregarCarrinho();
+async function finalizarCompra() {
+    const token = obterTokenSessao();
+    if (!token) return carregarCarrinho();
+    const itens = lerItensCarrinho();
+    if (!itens.length) {
+        mostrarAvisoCarrinho('Adicione pelo menos um produto antes de fazer o pedido.', 'error');
+        return;
+    }
+    if (new Set(itens.map(chaveLojaCarrinho)).size > 1) {
+        mostrarAvisoCarrinho('Cada pedido pode conter produtos de uma única loja. Remova os itens de outras lojas para continuar.', 'error');
         return;
     }
 
-    if (totalGlobal <= 0) {
-        alert("O seu carrinho está vazio!");
-        return;
+    const itensPedido = itens.map((item) => ({
+        produtoId: item._id || item.id,
+        quantidade: Math.max(1, Number(item.quantidade) || 1),
+        opcaoSelecionada: item.opcaoSelecionada || null
+    }));
+    const botao = document.querySelector('.btn-checkout');
+    const textoOriginal = botao?.textContent || 'FAZER PEDIDO NO WHATSAPP';
+    if (botao) {
+        botao.disabled = true;
+        botao.textContent = 'REGISTRANDO PEDIDO…';
     }
-    
-    // 🔴 A CORREÇÃO: Pegamos a ID e o Nome do produto para o checkout não crashar!
-    let itens = JSON.parse(sessionStorage.getItem('carrinho')) || [];
-    if (itens.length > 0) {
-        let itemPrincipal = itens[0];
-        sessionStorage.setItem('checkoutId', itemPrincipal._id || itemPrincipal.id);
-        sessionStorage.setItem('checkoutNome', itens.map(i => i.titulo).join(' + '));
-        sessionStorage.setItem('checkoutPreco', totalGlobal.toFixed(2));
+    const abaWhatsApp = window.open('about:blank', '_blank');
+    if (abaWhatsApp) abaWhatsApp.opener = null;
+
+    try {
+        const resposta = await fetch(`${API_URL}/pedidos/whatsapp`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ itens: itensPedido })
+        });
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok) throw new Error(dados.error || 'Não foi possível registrar o pedido.');
+
+        sessionStorage.setItem('carrinho', '[]');
+        carregarCarrinho();
+        if (abaWhatsApp) abaWhatsApp.location.href = dados.whatsappUrl;
+        else window.location.href = dados.whatsappUrl;
+    } catch (erro) {
+        if (abaWhatsApp) abaWhatsApp.close();
+        mostrarAvisoCarrinho(erro.message || 'Não foi possível abrir o WhatsApp da loja.', 'error');
+    } finally {
+        if (botao?.isConnected) {
+            botao.disabled = false;
+            botao.textContent = textoOriginal;
+        }
     }
-    
-    sessionStorage.setItem('valor_final_pagamento', totalGlobal.toFixed(2));
-    window.location.href = 'checkout.html';
 }
 
 window.onload = carregarCarrinho;

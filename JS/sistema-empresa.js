@@ -17,6 +17,7 @@ function apiHeaders(extra = {}) {
 }
 let usuarioLoja = null;
 let token = null;
+let carregandoPedidosWhatsAppLoja = false;
 
 // ==========================================
 // INICIALIZAÇÃO DO PERFIL DA EMPRESA
@@ -26,6 +27,20 @@ window.onload = function() {
     document.getElementById('headerLojaNome').textContent = (usuarioLoja.nome || "Lojista").toUpperCase();
     adicionarLinkPainelAdmin();
     preencherFormularioPerfil();
+    if (usuarioLoja.tipo === 'loja') {
+        carregarPedidosWhatsAppLoja();
+        document.getElementById('btnAtualizarPedidosLoja')?.addEventListener('click', carregarPedidosWhatsAppLoja);
+        document.getElementById('listaPedidosLoja')?.addEventListener('click', tratarAcaoPedidoWhatsAppLoja);
+        window.setInterval(carregarPedidosWhatsAppLoja, 30000);
+        window.addEventListener('focus', carregarPedidosWhatsAppLoja);
+    } else {
+        const secaoPedidos = document.getElementById('pedidos-whatsapp');
+        if (secaoPedidos) secaoPedidos.hidden = true;
+        document.getElementById('linkPedidosLoja')?.remove();
+        document.getElementById('linkPedidosLojaTopo')?.remove();
+        document.getElementById('linkCarteiraLoja')?.remove();
+        document.getElementById('linkCarteiraLojaTopo')?.remove();
+    }
 };
 
 function adicionarLinkPainelAdmin() {
@@ -78,11 +93,6 @@ function logout() {
 }
 
 function iniciarNovoProduto() {
-    if (usuarioLoja?.isAdmin !== true && usuarioLoja?.tipo !== 'admin' && !String(usuarioLoja?.chavePix || '').trim()) {
-        showToast('⚠️ Obrigatório: Cadastre sua Chave PIX no Perfil da Loja antes de anunciar uma peça.', 'error');
-        return;
-    }
-
     window.location.href = 'painel-lojista.html';
 }
 
@@ -98,7 +108,9 @@ function preencherFormularioPerfil() {
     document.getElementById('perfWhats').value = usuarioLoja.telefone || '';
     const campoChavePix = document.getElementById('perfChavePix');
     campoChavePix.value = usuarioLoja.chavePix || '';
-    campoChavePix.required = usuarioLoja.tipo !== 'admin' && usuarioLoja.isAdmin !== true;
+    const campoWhatsApp = document.getElementById('perfWhats');
+    campoWhatsApp.required = usuarioLoja.tipo === 'loja';
+    campoWhatsApp.value = usuarioLoja.telefone || '';
 
     const cartaoFrete = document.querySelector('.frete-config-loja');
     if (cartaoFrete) cartaoFrete.style.display = usuarioLoja.tipo === 'loja' ? '' : 'none';
@@ -142,17 +154,22 @@ async function atualizarPerfilAPI(e) {
         }
         valoresFrete.cepOrigem = cepNormalizado;
     }
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> PROCESSANDO...';
-
     const payload = {
         email: usuarioLoja.email, 
         novoNome: document.getElementById('perfNome').value,
         bio: document.getElementById('perfBio').value,
         fotoPerfil: document.getElementById('perfLogo').value,
-        chavePix: document.getElementById('perfChavePix').value.trim()
+        chavePix: document.getElementById('perfChavePix').value.trim(),
+        telefone: document.getElementById('perfWhats').value.replace(/\D/g, '')
     };
+    if (usuarioLoja.tipo === 'loja' && (payload.telefone.length < 10 || payload.telefone.length > 13)) {
+        showToast('Informe um WhatsApp válido com DDD para receber pedidos.', 'error');
+        return;
+    }
     if (deveSalvarFrete && usuarioLoja.tipo === 'loja') payload.freteLoja = valoresFrete;
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> PROCESSANDO...';
 
     try {
         const res = await apiFetch(`${API_URL}/loja/atualizar-completo`, {
@@ -167,6 +184,7 @@ async function atualizarPerfilAPI(e) {
             usuarioLoja.bio = payload.bio;
             usuarioLoja.fotoPerfil = payload.fotoPerfil;
             usuarioLoja.chavePix = payload.chavePix;
+            usuarioLoja.telefone = payload.telefone;
             if (dadosResposta.user?.freteLoja) usuarioLoja.freteLoja = dadosResposta.user.freteLoja;
             
             sessionStorage.setItem('usuario', JSON.stringify({ token: token, user: usuarioLoja }));
@@ -178,6 +196,7 @@ async function atualizarPerfilAPI(e) {
                     obj.nome = payload.novoNome;
                     if (obj.name) obj.name = payload.novoNome;
                     obj.chavePix = payload.chavePix;
+                    obj.telefone = payload.telefone;
                     sessionStorage.setItem('usuarioLogado', JSON.stringify(obj));
                 } catch(err) {}
             }
@@ -193,6 +212,107 @@ async function atualizarPerfilAPI(e) {
     } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fas fa-save"></i> SALVAR ALTERAÇÕES';
+    }
+}
+
+function escaparHTMLLoja(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, (caractere) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[caractere]);
+}
+
+function formatarValorLoja(valor) {
+    const numero = Number(valor);
+    return (Number.isFinite(numero) ? numero : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function renderizarPedidosWhatsAppLoja(pedidos) {
+    const lista = document.getElementById('listaPedidosLoja');
+    if (!lista) return;
+    if (!pedidos.length) {
+        lista.innerHTML = '<p style="padding:18px;border:1px dashed #444;border-radius:8px;color:var(--text-dim);">Nenhum pedido via WhatsApp foi registrado para sua loja.</p>';
+        return;
+    }
+
+    lista.innerHTML = pedidos.map((pedido) => {
+        const idCompleto = String(pedido._id || '');
+        const idCurto = escaparHTML(idCompleto.slice(-8).toUpperCase());
+        const status = String(pedido.statusCompra || 'Iniciado no WhatsApp');
+        const linhas = Array.isArray(pedido.itensPedido) && pedido.itensPedido.length
+            ? pedido.itensPedido.map((item) => `<li>${escaparHTML(item.nomeProduto || 'Produto')}${item.opcaoSelecionada ? ` (${escaparHTML(item.opcaoSelecionada)})` : ''} — ${Number(item.quantidade || 1)} un. — ${escaparHTML(formatarValorLoja(item.subtotal))}</li>`).join('')
+            : `<li>${escaparHTML(pedido.nomeProduto || 'Produto')} — ${Number(pedido.quantidade || 1)} un.</li>`;
+        const data = pedido.dataCompra ? new Date(pedido.dataCompra).toLocaleString('pt-BR') : 'Data não informada';
+        const acoes = status === 'Iniciado no WhatsApp'
+            ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+                <button type="button" class="acao-pedido-whatsapp" data-id="${escaparHTML(idCompleto)}" data-acao="confirmar" style="padding:10px 14px;border:0;border-radius:6px;background:#168b55;color:#fff;font-weight:800;cursor:pointer;">Confirmar venda</button>
+                <button type="button" class="acao-pedido-whatsapp" data-id="${escaparHTML(idCompleto)}" data-acao="cancelar" style="padding:10px 14px;border:1px solid #9b3939;border-radius:6px;background:#311919;color:#ffb3b3;font-weight:700;cursor:pointer;">Cancelar venda</button>
+            </div>`
+            : `<strong style="display:inline-block;margin-top:12px;color:${status === 'Compra Confirmada' ? '#65e09a' : '#ff9b83'};">${escaparHTML(status)}</strong>`;
+
+        return `<article style="margin-top:14px;padding:16px;border:1px solid #343434;border-radius:9px;background:#151515;color:#eee;">
+            <header style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #292929;padding-bottom:10px;">
+                <strong style="color:#ff7a42;">PEDIDO #${idCurto}</strong><span style="color:#aaa;font-size:13px;">${escaparHTML(data)}</span>
+            </header>
+            <p style="margin:12px 0 6px;"><strong>Cliente:</strong> ${escaparHTML(pedido.nomeCliente || 'Cliente')}</p>
+            <ul style="margin:8px 0;padding-left:22px;line-height:1.7;">${linhas}</ul>
+            <strong>Total dos produtos: ${escaparHTML(formatarValorLoja(pedido.valorTotal))}</strong>
+            <p style="margin:8px 0 0;color:#aaa;font-size:13px;">Status: ${escaparHTML(status)}</p>
+            ${acoes}
+        </article>`;
+    }).join('');
+}
+
+async function carregarPedidosWhatsAppLoja() {
+    const status = document.getElementById('statusPedidosLoja');
+    const botao = document.getElementById('btnAtualizarPedidosLoja');
+    if (!status || !token || carregandoPedidosWhatsAppLoja) return;
+    carregandoPedidosWhatsAppLoja = true;
+    if (botao) botao.disabled = true;
+    status.textContent = 'Carregando pedidos recebidos…';
+    try {
+        const resposta = await apiFetch(`${API_URL}/meus-pedidos`, {
+            headers: apiHeaders({ Authorization: `Bearer ${token}` })
+        });
+        const dados = await resposta.json().catch(() => []);
+        if (!resposta.ok) throw new Error(Array.isArray(dados) ? 'Não foi possível carregar os pedidos.' : (dados.error || 'Não foi possível carregar os pedidos.'));
+        const idLoja = String(usuarioLoja._id || usuarioLoja.id || '');
+        const nomeLoja = String(usuarioLoja.nome || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const pedidosDaLoja = (Array.isArray(dados) ? dados : []).filter((pedido) =>
+            pedido.tipoPedido === 'whatsapp' && (
+                (idLoja && String(pedido.idLoja || '') === idLoja)
+                || (!idLoja && String(pedido.lojaDona || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === nomeLoja)
+            )
+        );
+        renderizarPedidosWhatsAppLoja(pedidosDaLoja);
+        status.textContent = `${pedidosDaLoja.length} pedido(s) via WhatsApp da sua loja.`;
+    } catch (erro) {
+        status.textContent = erro.message || 'Falha ao consultar pedidos.';
+    } finally {
+        if (botao) botao.disabled = false;
+        carregandoPedidosWhatsAppLoja = false;
+    }
+}
+
+async function tratarAcaoPedidoWhatsAppLoja(evento) {
+    const botao = evento.target.closest('.acao-pedido-whatsapp');
+    if (!botao) return;
+    const botaoTexto = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = 'Salvando…';
+    try {
+        const resposta = await apiFetch(`${API_URL}/pedidos/${encodeURIComponent(botao.dataset.id)}/confirmacao-whatsapp`, {
+            method: 'PUT',
+            headers: apiHeaders({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ acao: botao.dataset.acao })
+        });
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok) throw new Error(dados.error || 'Não foi possível atualizar o pedido.');
+        showToast(botao.dataset.acao === 'confirmar' ? 'Venda confirmada. Ela já aparece na Minha Carteira.' : 'Pedido cancelado.', 'success');
+        await carregarPedidosWhatsAppLoja();
+    } catch (erro) {
+        showToast(erro.message || 'Falha ao atualizar o pedido.', 'error');
+        botao.disabled = false;
+        botao.textContent = botaoTexto;
     }
 }
 
