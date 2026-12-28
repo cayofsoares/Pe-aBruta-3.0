@@ -6,31 +6,6 @@ function apiFetch(url, options = {}) {
     return fetch(url, { ...options, headers });
 }
 
-(function restaurarSessaoDaAbaDeMensagens() {
-    const url = new URL(window.location.href);
-    const bridgeId = url.searchParams.get('pbAuthBridge');
-    if (!bridgeId) return;
-
-    url.searchParams.delete('pbAuthBridge');
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    if (!/^\d+-[a-z0-9]+$/i.test(bridgeId)) return;
-
-    const bridgeKey = `pb_auth_bridge:${bridgeId}`;
-    try {
-        const bridgeRaw = localStorage.getItem(bridgeKey);
-        localStorage.removeItem(bridgeKey);
-        const bridge = bridgeRaw ? JSON.parse(bridgeRaw) : null;
-        if (!bridge || bridge.expiresAt <= Date.now() || typeof bridge.token !== 'string') return;
-
-        if (!sessionStorage.getItem('token')) sessionStorage.setItem('token', bridge.token);
-        if (!sessionStorage.getItem('usuario') && typeof bridge.usuario === 'string') {
-            sessionStorage.setItem('usuario', bridge.usuario);
-        }
-    } catch (erro) {
-        console.warn('Não foi possível restaurar a sessão transferida do chat.');
-    }
-})();
-
 // Variável de estado mantida segura e carregada via API sempre que possível
         let pecaAtual = null;
         let selectedRating = 0; // Armazena a nota selecionada pelo usuário
@@ -503,13 +478,6 @@ function apiFetch(url, options = {}) {
             }
         }
 
-      // ========================================================
-        // 🛡️ SISTEMA DE PROTEÇÃO DE ACESSO (LOGIN OBRIGATÓRIO)
-        // ========================================================
-        function clienteEstaLogado() {
-            return Boolean(getTokenAutenticacao());
-        }
-
         function chaveLojaProduto(produto) {
             const identificador = produto?.idLoja || produto?.lojistaId || produto?.lojaId;
             if (identificador) return `id:${String(identificador).trim().toLowerCase()}`;
@@ -570,42 +538,7 @@ function apiFetch(url, options = {}) {
             return true;
         }
 
-        function mostrarAlertaLogin() {
-            // Evita duplicar o modal se o utilizador clicar várias vezes
-            if (document.getElementById('modalBloqueioLogin')) return;
-
-            const modalHtml = `
-                <div id="modalBloqueioLogin" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); backdrop-filter: blur(8px); display: flex; justify-content: center; align-items: center; z-index: 9999;">
-                    <div style="background: #111; border: 1px solid #ff4d00; padding: 40px; border-radius: 8px; text-align: center; max-width: 420px; width: 90%; box-shadow: 0 10px 40px rgba(255, 77, 0, 0.15);">
-                        <i class="fas fa-user-lock" style="font-size: 50px; color: #ff4d00; margin-bottom: 20px;"></i>
-                        <h2 style="font-family: 'Orbitron', sans-serif; color: #fff; margin-bottom: 10px; font-size: 22px;">ACESSO RESTRITO</h2>
-                        <p style="color: #aaa; font-family: 'Inter', sans-serif; margin-bottom: 30px; line-height: 1.5; font-size: 14px;">
-                            Você precisa entrar na sua conta Peça Bruta para fazer um pedido ou adicionar itens ao carrinho.
-                        </p>
-                        <div style="display: flex; flex-direction: column; gap: 15px;">
-                            <button onclick="window.location.href='login.html'" style="background: #ff4d00; color: #fff; border: none; padding: 14px; font-family: 'Inter', sans-serif; font-weight: 900; font-size: 14px; border-radius: 4px; cursor: pointer; transition: 0.3s;">
-                                FAZER LOGIN OU CADASTRAR
-                            </button>
-                            <button onclick="document.getElementById('modalBloqueioLogin').remove()" style="background: transparent; color: #666; border: none; cursor: pointer; font-family: 'Inter', sans-serif; font-size: 12px; font-weight: bold;">
-                                FECHAR E VOLTAR
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-            document.body.insertAdjacentHTML('beforeend', modalHtml);
-        }
-
-        // ========================================================
-        // FUNÇÕES BLINDADAS COM A NOVA BARREIRA
-        // ========================================================
         function adicionarAoCarrinho() {
-            // 1. BARREIRA DE AUTENTICAÇÃO: Se não estiver logado, bloqueia!
-            if (!clienteEstaLogado()) {
-                mostrarAlertaLogin();
-                return; 
-            }
-
             const novoItem = { ...pecaAtual, quantidade: 1, opcaoSelecionada: window.opcaoSelecionadaParaCompra || null };
             if (!adicionarItemValidadoAoCarrinho(novoItem)) return;
             
@@ -646,73 +579,66 @@ function apiFetch(url, options = {}) {
         }
 
         async function fazerPedido() {
-            if (!clienteEstaLogado()) {
-                mostrarAlertaLogin();
-                return; 
-            }
-
             if (pecaAtual.opcoes && pecaAtual.opcoes.length > 0 && !window.opcaoSelecionadaParaCompra) {
                 mostrarAvisoPedido('Selecione uma variação antes de fazer o pedido.', 'error');
                 return;
             }
-            const token = getTokenAutenticacao();
-            const idProduto = String(pecaAtual._id || pecaAtual.id || '');
+            document.getElementById('modal-dados-comprador-produto')?.showModal();
+            document.getElementById('nome-comprador-produto')?.focus();
+        }
+
+        async function enviarPedidoProduto(evento) {
+            evento.preventDefault();
+            const nomeCliente = document.getElementById('nome-comprador-produto').value.trim();
+            const whatsappCliente = document.getElementById('whatsapp-comprador-produto').value.trim();
+            if (nomeCliente.length < 2 || whatsappCliente.replace(/\D/g, '').length < 10) {
+                mostrarAvisoPedido('Informe seu nome e um WhatsApp válido com DDD.', 'error');
+                return;
+            }
+            const idProduto = String(pecaAtual?._id || pecaAtual?.id || '');
+            if (!idProduto) return mostrarAvisoPedido('Não foi possível identificar o produto.', 'error');
             const abaWhatsApp = window.open('about:blank', '_blank');
             if (abaWhatsApp) abaWhatsApp.opener = null;
+            const botao = evento.currentTarget.querySelector('[type="submit"]');
+            const textoBotao = botao?.textContent || 'Registrar pedido';
+            if (botao) { botao.disabled = true; botao.textContent = 'REGISTRANDO…'; }
             try {
                 const resposta = await apiFetch(`${API_URL}/pedidos/whatsapp`, {
                     method: 'POST',
-                    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ itens: [{ produtoId: idProduto, quantidade: 1, opcaoSelecionada: window.opcaoSelecionadaParaCompra || null }] })
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        nomeCliente,
+                        whatsappCliente,
+                        itens: [{ produtoId: idProduto, quantidade: 1, opcaoSelecionada: window.opcaoSelecionadaParaCompra || null }]
+                    })
                 });
                 const dados = await resposta.json().catch(() => ({}));
                 if (!resposta.ok) throw new Error(dados.error || 'Não foi possível registrar o pedido.');
+                document.getElementById('modal-dados-comprador-produto').close();
                 if (abaWhatsApp) abaWhatsApp.location.href = dados.whatsappUrl;
                 else window.location.href = dados.whatsappUrl;
             } catch (erro) {
                 if (abaWhatsApp) abaWhatsApp.close();
                 mostrarAvisoPedido(erro.message || 'Não foi possível iniciar o pedido.', 'error');
+            } finally {
+                if (botao?.isConnected) { botao.disabled = false; botao.textContent = textoBotao; }
             }
         }
 
-        // Redireciona a conversa para o chat real da plataforma.
-        function abrirChatVendedor() {
-            const tokenLogado = getTokenAutenticacao();
-            
-            // Segurança: Se não estiver logado, proíbe a abertura do chat.
-            if(!tokenLogado) {
-                alert("Acesso Restrito: Você precisa estar logado na sua conta para conversar com o vendedor ou negociar preços.");
-                window.location.href = "login.html";
-                return;
+        async function abrirWhatsAppVendedor() {
+            const idLoja = String(pecaAtual?.idLoja || pecaAtual?.lojistaId || pecaAtual?.nomeLoja || pecaAtual?.loja || '').trim();
+            if (!idLoja) return mostrarAvisoPedido('Não foi possível localizar o WhatsApp desta loja.', 'error');
+            try {
+                const resposta = await apiFetch(`${API_URL}/lojas/${encodeURIComponent(idLoja)}/whatsapp`);
+                const dados = await resposta.json().catch(() => ({}));
+                if (!resposta.ok || !dados.whatsapp) throw new Error(dados.error || 'A loja ainda não cadastrou um WhatsApp válido.');
+                const nomeLoja = pecaAtual.nomeLoja || pecaAtual.loja || 'a loja';
+                const nomeProduto = pecaAtual.titulo || pecaAtual.nome || 'produto';
+                const texto = `Olá! Tenho interesse no produto ${nomeProduto} da loja ${nomeLoja}.`;
+                window.location.href = `https://wa.me/${dados.whatsapp}?text=${encodeURIComponent(texto)}`;
+            } catch (erro) {
+                mostrarAvisoPedido(erro.message || 'Não foi possível abrir o WhatsApp da loja.', 'error');
             }
-
-            if (!pecaAtual) return;
-
-            const parametros = new URLSearchParams();
-            const idLojista = pecaAtual.lojistaId || pecaAtual.idLoja || pecaAtual.lojaId;
-            const nomeLoja = pecaAtual.loja || pecaAtual.nomeLoja || '';
-            const nomeProduto = pecaAtual.nome || pecaAtual.titulo || 'produto';
-            if (idLojista) parametros.set('lojista', String(idLojista));
-            if (nomeLoja) parametros.set('loja', nomeLoja);
-            parametros.set('ref', nomeProduto);
-
-            const idProduto = String(pecaAtual._id || pecaAtual.id || '').trim();
-            if (idProduto) {
-                apiFetch(`${API_URL}/produtos/${encodeURIComponent(idProduto)}/interesse-chat`, {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${tokenLogado}` },
-                    keepalive: true
-                }).then(async resposta => {
-                    if (!resposta.ok) {
-                        const erroApi = await resposta.json().catch(() => ({}));
-                        console.warn('Não foi possível iniciar o aviso de interesse ao lojista:', erroApi.error || resposta.status);
-                    }
-                }).catch(erro => {
-                    console.warn('Falha de conexão ao iniciar o aviso de interesse ao lojista:', erro.message);
-                });
-            }
-
-            window.location.href = `mensagens.html?${parametros.toString()}`;
         }
 
         // ========================================================
@@ -786,6 +712,9 @@ window.addEventListener('DOMContentLoaded', () => {
     if (descElement) {
         observadorDescricao.observe(descElement, { childList: true, characterData: true, subtree: true });
     }
+
+    document.getElementById('form-dados-comprador-produto')?.addEventListener('submit', enviarPedidoProduto);
+    document.getElementById('cancelar-pedido-produto')?.addEventListener('click', () => document.getElementById('modal-dados-comprador-produto')?.close());
 
     const botaoCopiarLink = document.getElementById('btnCopiarLink');
     if (botaoCopiarLink) {

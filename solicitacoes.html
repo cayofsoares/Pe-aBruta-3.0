@@ -26,12 +26,29 @@
     <main class="container-master" id="mainContainer">
         
         <form id="formSolicitacao" class="form-futurista">
+
+            <div class="modulo-form">
+                <div class="modulo-header">
+                    <span class="modulo-icone">👤</span>
+                    <h3>1. COMO A LOJA PODE ENCONTRAR VOCÊ?</h3>
+                </div>
+                <div class="modulo-body row-flex">
+                    <div class="input-box box-large">
+                        <label>SEU NOME</label>
+                        <input type="text" id="nomeSolicitante" class="form-control" autocomplete="name" maxlength="120" placeholder="Nome e sobrenome" required>
+                    </div>
+                    <div class="input-box box-small">
+                        <label>SEU WHATSAPP COM DDD</label>
+                        <input type="tel" id="whatsappSolicitante" class="form-control" autocomplete="tel" inputmode="tel" maxlength="16" placeholder="(27) 99999-9999" required>
+                    </div>
+                </div>
+            </div>
             
             <!-- MÓDULO 1: IDENTIFICAÇÃO -->
             <div class="modulo-form">
                 <div class="modulo-header">
                     <span class="modulo-icone">⚙️</span>
-                    <h3>1. IDENTIFICAÇÃO DO COMPONENTE OU PROJETO</h3>
+                    <h3>2. IDENTIFICAÇÃO DO COMPONENTE OU PROJETO</h3>
                 </div>
                 <div class="modulo-body row-flex">
                     <div class="input-box box-large">
@@ -52,7 +69,7 @@
             <div class="modulo-form">
                 <div class="modulo-header">
                     <span class="modulo-icone">📍</span>
-                    <h3>2. DADOS DE ENTREGA E LOGÍSTICA</h3>
+                    <h3>3. DADOS DE ENTREGA E LOGÍSTICA</h3>
                 </div>
                 <div class="modulo-body">
                     <div class="row-flex" style="margin-bottom: 20px;">
@@ -68,8 +85,15 @@
                     </div>
                     <div class="row-flex">
                         <div class="input-box box-small">
-                            <label>CIDADE E ESTADO</label>
-                            <input type="text" id="cidadeCliente" class="input-bloqueado" placeholder="Aguardando CEP..." required readonly>
+                            <label>CIDADE</label>
+                            <input type="text" id="cidadeCliente" class="form-control" placeholder="Preenchida pelo CEP ou informe a cidade" required>
+                        </div>
+                        <div class="input-box box-small">
+                            <label>ESTADO (UF)</label>
+                            <select id="ufCliente" class="form-control" required>
+                                <option value="">UF</option>
+                                <option>AC</option><option>AL</option><option>AP</option><option>AM</option><option>BA</option><option>CE</option><option>DF</option><option>ES</option><option>GO</option><option>MA</option><option>MT</option><option>MS</option><option>MG</option><option>PA</option><option>PB</option><option>PR</option><option>PE</option><option>PI</option><option>RJ</option><option>RN</option><option>RS</option><option>RO</option><option>RR</option><option>SC</option><option>SP</option><option>SE</option><option>TO</option>
+                            </select>
                         </div>
                         <div class="input-box box-large">
                             <label>NÚMERO E PONTO DE REFERÊNCIA</label>
@@ -83,7 +107,7 @@
             <div class="modulo-form">
                 <div class="modulo-header">
                     <span class="modulo-icone">📝</span>
-                    <h3>3. ESPECIFICAÇÕES TÉCNICAS E MEDIDAS</h3>
+                    <h3>4. ESPECIFICAÇÕES TÉCNICAS E MEDIDAS</h3>
                 </div>
                 <div class="modulo-body">
                     <div class="input-box">
@@ -97,7 +121,7 @@
             <div class="modulo-form">
                 <div class="modulo-header">
                     <span class="modulo-icone">📸</span>
-                    <h3>4. ARQUIVOS DE IDENTIFICAÇÃO</h3>
+                    <h3>5. ARQUIVOS DE IDENTIFICAÇÃO</h3>
                 </div>
                 <div class="modulo-body">
                     <div class="upload-zone">
@@ -123,21 +147,11 @@
     </main>
 
 
-<!-- ALERTA DE ERRO -->
-    <div id="alertaErro" class="alerta-customizado">
-        <span class="alerta-icone">⚠️</span>
-        <div class="alerta-texto">
-            <h4>ACESSO RESTRITO</h4>
-            <p>Faça login para utilizar a central.</p>
-        </div>
-    </div>
-
-    <!-- 🔴 NOVO: ALERTA DE SUCESSO CUSTOMIZADO -->
     <div id="alertaSucesso" class="alerta-customizado sucesso">
         <span class="alerta-icone">✅</span>
         <div class="alerta-texto">
             <h4>REQUISIÇÃO ENVIADA!</h4>
-            <p>Sua solicitação já está disponível no painel das lojas. Aguarde o retorno dos fornecedores.</p>
+            <p>Sua solicitação já foi salva e as lojas parceiras serão avisadas por e-mail.</p>
         </div>
     </div>
 

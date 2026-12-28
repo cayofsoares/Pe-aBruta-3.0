@@ -57,6 +57,12 @@ function formatarData(data) {
     return Number.isNaN(dataValida.getTime()) ? 'Data não informada' : dataValida.toLocaleString('pt-BR');
 }
 
+function normalizarWhatsappSolicitante(valor) {
+    const numero = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (/^55\d{10,11}$/.test(numero)) return numero;
+    return /^\d{10,11}$/.test(numero) ? `55${numero}` : '';
+}
+
 function prepararMidias(arquivos) {
     const lista = Array.isArray(arquivos) ? arquivos : (arquivos ? [arquivos] : []);
     return lista.map((arquivo) => {
@@ -147,8 +153,8 @@ function navegarMidia(botao) {
 function renderizarSolicitacao(solicitacao) {
     const cliente = solicitacao.cliente || {};
     const categoria = solicitacao.categoria || {};
-    const idCliente = String(cliente._id || solicitacao.idCliente || '');
-    const nomeCliente = cliente.nome || solicitacao.solicitante || 'Cliente';
+    const nomeCliente = String(solicitacao.solicitante || cliente.nome || '').trim();
+    const whatsapp = normalizarWhatsappSolicitante(solicitacao.whatsapp);
     const uf = extrairUFSolicitacao(solicitacao);
     const cidade = String(solicitacao.cidade || '').trim();
     const cidadeComUF = uf && !/(?:-|–|\/|,)\s*[A-Za-z]{2}\s*$/.test(cidade) ? `${cidade} - ${uf}` : cidade;
@@ -165,6 +171,7 @@ function renderizarSolicitacao(solicitacao) {
                 <div class="cliente-nome"><i class="fas fa-user-circle" aria-hidden="true"></i> ${escaparHTML(nomeCliente)}</div>
                 <time class="data-solic" datetime="${escaparAtributo(solicitacao.data || '')}">${escaparHTML(formatarData(solicitacao.data))}</time>
             </div>
+            <p class="solic-contato"><i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp: ${escaparHTML(solicitacao.whatsapp || '')}</p>
             <span class="categoria-badge">${escaparHTML(categoria.nome || 'Categoria não informada')}</span>
             <h2 class="solic-peca">${escaparHTML(solicitacao.peca || 'Peça solicitada')}</h2>
             <div class="solic-midias">${formatarMidia(solicitacao.arquivos, solicitacao._id)}</div>
@@ -174,12 +181,7 @@ function renderizarSolicitacao(solicitacao) {
             </div>
             <p class="solic-endereco"><i class="fas fa-location-dot" aria-hidden="true"></i> ${escaparHTML(endereco || 'Local de entrega não informado')}</p>
             <div class="solic-acoes">
-                <button type="button" class="btn-mensagem" data-acao="mensagem"
-                    data-id-cliente="${escaparAtributo(idCliente)}"
-                    data-nome-cliente="${escaparAtributo(nomeCliente)}"
-                    data-id-solicitacao="${escaparAtributo(solicitacao._id)}">
-                    <i class="fas fa-comment-dots" aria-hidden="true"></i> Mandar Mensagem
-                </button>
+                ${whatsapp ? `<a class="btn-contato-whatsapp" href="https://wa.me/${escaparAtributo(whatsapp)}?text=${encodeURIComponent(`Olá ${nomeCliente}! Vi sua solicitação sobre ${solicitacao.peca || 'a peça'} no mural da Peça Bruta. Posso ajudar?`)}" target="_blank" rel="noopener noreferrer"><i class="fab fa-whatsapp" aria-hidden="true"></i> Mandar WhatsApp</a>` : '<span class="btn-contato-whatsapp indisponivel">WhatsApp indisponível</span>'}
                 <button type="button" class="btn-assumir" data-acao="assumir" data-id-solicitacao="${escaparAtributo(solicitacao._id)}">
                     <i class="fas fa-handshake" aria-hidden="true"></i> Esse pedido já é meu
                 </button>
@@ -277,35 +279,6 @@ listaSolicitacoes.addEventListener('click', async (evento) => {
         const expandida = descricao.classList.toggle('expandida');
         botao.textContent = expandida ? 'Ler menos' : 'Ler mais';
         botao.setAttribute('aria-expanded', String(expandida));
-        return;
-    }
-
-    if (botao.dataset.acao === 'mensagem') {
-        const pecaSolicitada = botao.closest('.solic-card')?.querySelector('.solic-peca')?.textContent.trim() || 'a peça solicitada';
-        const idSolicitacao = String(botao.dataset.idSolicitacao || '').trim();
-        const mensagemInicial = `Olá! Vi sua solicitação sobre o item "${pecaSolicitada}" no mural. Sou lojista e consigo te atender. Podemos negociar?`;
-        const parametros = new URLSearchParams({
-            loja: botao.dataset.nomeCliente || '',
-            chatCom: botao.dataset.idCliente || '',
-            refSolicitacao: idSolicitacao
-        });
-
-        if (idSolicitacao && tokenLoja) {
-            apiFetch(`${API_URL}/solicitacoes/${encodeURIComponent(idSolicitacao)}/contatar`, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${tokenLoja}` },
-                keepalive: true
-            }).then(async resposta => {
-                if (!resposta.ok) {
-                    const erroApi = await resposta.json().catch(() => ({}));
-                    console.warn('Não foi possível iniciar o aviso ao cliente:', erroApi.error || resposta.status);
-                }
-            }).catch(erro => {
-                console.warn('Falha de conexão ao iniciar o aviso ao cliente:', erro.message);
-            });
-        }
-
-        window.location.href = `mensagens.html?${parametros.toString()}&msg=${encodeURIComponent(mensagemInicial)}`;
         return;
     }
 

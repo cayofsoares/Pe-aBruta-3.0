@@ -6,14 +6,12 @@ function apiFetch(url, options = {}) {
     return fetch(url, { ...options, headers });
 }
         
-let logado = { nome: 'Visitante' };
-let tokenSessaoPerfil = sessionStorage.getItem('token') || '';
+let logado = { nome: '' };
 let lojaPerfilAtual = null;
 try {
     const userStr = sessionStorage.getItem('usuario');
     const parsed = userStr ? JSON.parse(userStr) : {};
     logado = parsed.user || parsed || logado;
-    tokenSessaoPerfil = tokenSessaoPerfil || parsed.token || parsed.user?.token || '';
 } catch (erro) {
     console.warn('Não foi possível ler a sessão local do perfil da loja.');
 }
@@ -86,7 +84,7 @@ function renderUserButtons() {
         <button class="btn ${jaSegue ? 'btn-active-follow' : 'btn-follow'}" onclick="toggleFollow()">
             ${jaSegue ? 'SEGUINDO' : 'SEGUIR'}
         </button>
-        <button class="btn btn-following" type="button" onclick="abrirChatDaLoja()">MENSAGEM</button>
+        <button class="btn btn-following" type="button" onclick="abrirWhatsAppDaLoja()"><i class="fab fa-whatsapp" aria-hidden="true"></i> WHATSAPP</button>
     `;
 }
 
@@ -94,37 +92,37 @@ function nomeDaLojaPerfil() {
     return String(lojaPerfilAtual?.nome || lojaNomeUrl || '').trim();
 }
 
-function abrirChatDaLoja() {
-    if (!tokenSessaoPerfil) {
-        alert('Faça login para enviar uma mensagem ao lojista.');
-        window.location.href = 'login.html';
-        return;
-    }
-
+function abrirWhatsAppDaLoja() {
     const nomeLoja = nomeDaLojaPerfil();
-    if (!nomeLoja) {
-        alert('Não foi possível identificar esta loja. Atualize a página e tente novamente.');
+    const digitosTelefone = String(lojaPerfilAtual?.telefone || '').replace(/\D/g, '').replace(/^0+/, '');
+    const whatsapp = /^55\d{10,11}$/.test(digitosTelefone)
+        ? digitosTelefone
+        : /^\d{10,11}$/.test(digitosTelefone) ? `55${digitosTelefone}` : '';
+    if (!nomeLoja || !/^55\d{10,11}$/.test(whatsapp)) {
+        let aviso = document.getElementById('aviso-whatsapp-loja');
+        if (!aviso) {
+            aviso = document.createElement('div');
+            aviso.id = 'aviso-whatsapp-loja';
+            aviso.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:10000;padding:14px 18px;border:1px solid #ff4d00;border-radius:8px;background:#151515;color:#fff;font:600 14px Inter,sans-serif;';
+            document.body.appendChild(aviso);
+        }
+        aviso.textContent = 'A loja ainda não cadastrou um WhatsApp válido.';
+        setTimeout(() => aviso.remove(), 4000);
         return;
     }
-
-    const parametros = new URLSearchParams();
-    const idLoja = String(lojaPerfilAtual?._id || lojaPerfilAtual?.id || '').trim();
-    if (idLoja) parametros.set('lojista', idLoja);
-    parametros.set('loja', nomeLoja);
-    parametros.set('msg', `Olá! Gostaria de conversar com a loja ${nomeLoja}.`);
-    window.location.href = `mensagens.html?${parametros.toString()}`;
+    window.location.href = `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Gostaria de conversar com a loja ${nomeLoja}.`)}`;
 }
 
 function toggleFollow() {
-    if(!logado.nome || logado.nome === "Visitante") return alert("Faça login para seguir!");
     const nomeLoja = nomeDaLojaPerfil();
     let db = JSON.parse(sessionStorage.getItem('db_seguidores')) || {};
     let lista = db[nomeLoja] || [];
+    const idSeguidor = logado.nome || 'sessao-publica';
 
-    if(lista.includes(logado.nome)) {
-        lista = lista.filter(u => u !== logado.nome);
+    if(lista.includes(idSeguidor)) {
+        lista = lista.filter(u => u !== idSeguidor);
     } else {
-        lista.push(logado.nome);
+        lista.push(idSeguidor);
     }
 
     db[nomeLoja] = lista;

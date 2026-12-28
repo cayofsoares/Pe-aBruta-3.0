@@ -133,10 +133,11 @@ function renderizarPedido(pedido) {
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button type="button" class="btn-contatar-lojista"
                 data-order-id="${escaparHTML(pedido._id)}"
+                data-store-id="${escaparHTML(pedido.idLoja || '')}"
                 data-store-name="${escaparHTML(pedido.lojaDona || '')}"
                 data-product-name="${escaparHTML(pedido.nomeProduto || '')}"
                 style="background:transparent;border:1px solid #ff4d00;color:#ff6a2a;padding:8px 12px;border-radius:5px;cursor:pointer;">
-                <i class="fas fa-comment"></i> Contatar Lojista
+                <i class="fab fa-whatsapp"></i> Contatar Lojista
             </button>
             ${pedido.recebidoPeloCliente
                 ? '<span style="color:#65e09a;padding:8px 0;"><i class="fas fa-check"></i> Recebimento confirmado</span>'
@@ -193,8 +194,8 @@ async function carregarPedidos() {
     if (!tokenSessao || !idDoUsuarioLogado) {
         listaPedidosElement.innerHTML = `
             <div style="text-align:center;margin-top:50px;color:#888;">
-                <p>Faça login para visualizar suas compras e vendas.</p>
-                <a href="login.html" style="color:#ff4d00;text-decoration:none;font-weight:bold;">FAZER LOGIN</a>
+                <p>Pedidos feitos sem conta são acompanhados diretamente pelo WhatsApp da loja.</p>
+                <a href="feed.html" style="color:#ff4d00;text-decoration:none;font-weight:bold;">VOLTAR À VITRINE</a>
             </div>`;
         return;
     }
@@ -288,28 +289,22 @@ listaPedidosElement.addEventListener('click', async (evento) => {
 
     const botaoContato = evento.target.closest('.btn-contatar-lojista');
     if (botaoContato) {
-        botaoContato.disabled = true;
-        const textoOriginal = botaoContato.innerHTML;
-        botaoContato.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Abrindo conversa…';
-
         try {
-            const resposta = await apiFetch(`${API_URL}/pedidos/${encodeURIComponent(botaoContato.dataset.orderId)}/contatar`, {
-                method: 'POST',
-                headers: apiHeaders({ 'Authorization': `Bearer ${tokenSessao}` })
-            });
+            const resposta = await apiFetch(`${API_URL}/lojas/${encodeURIComponent(botaoContato.dataset.storeId || '')}/whatsapp`);
             const dados = await resposta.json().catch(() => ({}));
-            if (!resposta.ok) throw new Error(dados.error || 'Não foi possível notificar o lojista.');
+            if (!resposta.ok || !dados.whatsapp) throw new Error(dados.error || 'Não foi possível abrir o WhatsApp do lojista.');
+            const texto = `Olá! Gostaria de falar sobre o pedido #${botaoContato.dataset.orderId} referente ao produto ${botaoContato.dataset.productName}.`;
+            window.location.href = `https://wa.me/${dados.whatsapp}?text=${encodeURIComponent(texto)}`;
         } catch (erro) {
             console.error('Falha ao iniciar contato com o lojista:', erro);
-        } finally {
-            const parametros = new URLSearchParams({
-                loja: botaoContato.dataset.storeName || '',
-                pedidoId: botaoContato.dataset.orderId || '',
-                produto: botaoContato.dataset.productName || ''
-            });
-            window.location.href = `mensagens.html?${parametros.toString()}`;
-            botaoContato.disabled = false;
-            botaoContato.innerHTML = textoOriginal;
+            let aviso = document.getElementById('pedido-contato-aviso');
+            if (!aviso) {
+                aviso = document.createElement('p');
+                aviso.id = 'pedido-contato-aviso';
+                aviso.style.cssText = 'padding:12px;border:1px solid #a33;border-radius:6px;color:#ffaaa3;background:#211414;';
+                listaPedidosElement.prepend(aviso);
+            }
+            aviso.textContent = erro.message || 'Falha ao abrir o WhatsApp do lojista.';
         }
         return;
     }

@@ -248,74 +248,7 @@ function toggleSidebar() {
     }
 }
 
-window.onload = () => {
-    carregarProdutos();
-    carregarParceiros();
-    atualizarContadorCarrinho();
-
-    let userRaw = sessionStorage.getItem('usuario') || 
-                  sessionStorage.getItem('usuarioLogado') || 
-                  sessionStorage.getItem('clienteLogado') || 
-                  sessionStorage.getItem('cliente');          
-
-    let nomeAvulso = sessionStorage.getItem('usuarioNome') || 
-                     sessionStorage.getItem('nomeCliente');
-    let user;
-
-    try { 
-        user = JSON.parse(userRaw); 
-    } 
-    catch(e) { 
-        user = userRaw; 
-    }
-
-    const tipoUser = sessionStorage.getItem('tipoUsuario') || 'cliente'; 
-    const authSection = document.getElementById('auth-section');
-    const sidebarUser = document.getElementById('nomeUsuarioSidebar');
-    const areaPJ = document.getElementById('areaExclusivaPJ');
-    const linkSairSide = document.getElementById('linkSairSidebar');
-    const btnLojistaPedidos = document.getElementById('btnLojistaPedidos');
-    const btnLojistaCarteira = document.getElementById('btnLojistaCarteira');
-
-    if (user || nomeAvulso) {
-        let nomeExibicao = "USUÁRIO";
-        
-        if (user && typeof user === 'object') {
-            nomeExibicao = user.nome || user.name || "USUÁRIO";
-        } else if (nomeAvulso) {
-            nomeExibicao = nomeAvulso;
-        } else if (typeof user === 'string' && user.trim() !== "") {
-            nomeExibicao = user;
-        }
-
-        if (sidebarUser) sidebarUser.innerText = nomeExibicao.toUpperCase();
-        if (linkSairSide) linkSairSide.style.display = 'block';
-
-        // VERIFICA SE É LOJA
-        if (tipoUser === 'loja' || tipoUser === 'admin') {
-            if (areaPJ) areaPJ.style.display = 'block';
-            if (authSection) {
-                authSection.innerHTML = `
-                    <a href="javascript:void(0)" onclick="window.location.href='sistema-empresa.html'" class="user-link-header">
-                        ${nomeExibicao.toUpperCase()}
-                    </a>
-                    <button onclick="logout()" class="btn-logout-header">Sair</button>
-                `;
-            }
-
-            // Mostra o botão de requisições para lojistas.
-            if (btnLojistaPedidos) btnLojistaPedidos.style.display = 'block';
-        } else if (authSection) {
-            authSection.innerHTML = `
-                <span style="color: #ff4d00; font-family: 'Orbitron'; font-weight: bold; font-size: 12px; margin-right: 10px; cursor: pointer;" onclick="window.location.href='perfil-cliente.html'">
-                    ${nomeExibicao.toUpperCase()}
-                </span>
-                <button onclick="logout()" class="btn-logout-header">Sair</button>
-            `;
-        }
-    }
-
-    // Nova variável global para segurar os dados vindos da API
+// Estado global da vitrine; o painel do lojista é o único login exibido.
 let produtosDoBanco = [];
 
 const selectCategoria = document.getElementById('filterCategory');
@@ -578,9 +511,8 @@ window.onload = () => {
     const areaPJ = document.getElementById('areaExclusivaPJ');
     const linkSairSide = document.getElementById('linkSairSidebar');
     const btnLojistaPedidos = document.getElementById('btnLojistaPedidos');
-    const btnLojistaCarteira = document.getElementById('btnLojistaCarteira');
 
-    if (user || nomeAvulso) {
+    if ((tipoUser === 'loja' || tipoUser === 'admin') && (user || nomeAvulso)) {
         const nomeExibicao = typeof user === 'object'
             ? (user.nome || user.name || 'USUÁRIO')
             : (nomeAvulso || user || 'USUÁRIO');
@@ -589,14 +521,9 @@ window.onload = () => {
         if (tipoUser === 'loja' || tipoUser === 'admin') {
             if (areaPJ) areaPJ.style.display = 'block';
             if (btnLojistaPedidos) btnLojistaPedidos.style.display = 'block';
-            if (tipoUser === 'loja' && btnLojistaCarteira) btnLojistaCarteira.style.display = 'block';
             if (authSection) authSection.innerHTML = `<a href="javascript:void(0)" onclick="window.location.href='sistema-empresa.html'" class="user-link-header">${nomeExibicao.toUpperCase()}</a><button onclick="logout()" class="btn-logout-header">Sair</button>`;
-        } else if (authSection) {
-            authSection.innerHTML = `<span style="color:#ff4d00;font-family:'Orbitron';font-weight:bold;font-size:12px;margin-right:10px;cursor:pointer;" onclick="window.location.href='perfil-cliente.html'">${nomeExibicao.toUpperCase()}</span><button onclick="logout()" class="btn-logout-header">Sair</button>`;
         }
     }
-};
-
 };
 
 // ========================================================
@@ -608,23 +535,3 @@ window.addEventListener('pageshow', function(event) {
         window.location.reload(); // Força um reload limpo para atualizar o nome no cabeçalho
     }
 });
-
-function sincronizarBotaoCarteiraLojista() {
-    const botaoCarteira = document.getElementById('btnLojistaCarteira');
-    if (!botaoCarteira) return;
-
-    let sessao = {};
-    try {
-        sessao = JSON.parse(sessionStorage.getItem('usuario') || '{}');
-    } catch (erro) {
-        sessao = {};
-    }
-
-    const usuario = sessao.user || sessao;
-    const token = sessionStorage.getItem('token') || sessao.token || usuario.token || '';
-    const tipo = String(usuario.tipo || sessionStorage.getItem('tipoUsuario') || '').trim().toLowerCase();
-    botaoCarteira.style.display = tipo === 'loja' && Boolean(token) ? 'block' : 'none';
-}
-
-document.addEventListener('DOMContentLoaded', sincronizarBotaoCarteiraLojista);
-window.addEventListener('pageshow', sincronizarBotaoCarteiraLojista);

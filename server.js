@@ -106,6 +106,18 @@ const cadastroLimiter = rateLimit({
     message: { error: 'Muitas solicitações de cadastro vindas deste IP. Aguarde 15 minutos.' }
 });
 
+const solicitacaoPublicaLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 8,
+    message: { error: 'Você enviou várias solicitações. Aguarde um pouco e tente novamente.' }
+});
+
+const pedidoWhatsAppPublicoLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 20,
+    message: { error: 'Você fez vários pedidos em pouco tempo. Aguarde um pouco e tente novamente.' }
+});
+
 // --- 🧮 FUNÇÕES AUXILIARES DE VALIDAÇÃO MATEMÁTICA REAL ---
 function validarCNPJ(cnpj) {
     cnpj = cnpj.replace(/[^\d]+/g, '');
@@ -193,13 +205,6 @@ const usuarioSchema = new mongoose.Schema({
     // INÍCIO DA ADIÇÃO NO SCHEMA PRINCIPAL
     // Array para armazenar os endereços do usuário, usando a estrutura definida acima
     enderecos: [enderecoSchema], 
-
-
-    // 👉 NOVA LINHA: O bolso para a carteira virtual
-    saldoCarteira: { type: mongoose.Schema.Types.Decimal128, default: '0.000' },
-    pagamentosCreditados: { type: [String], default: [] },
-    // FIM DA ADIÇÃO NO SCHEMA PRINCIPAL
-
     // MELHORIA: Registro de Conformidade LGPD
     aceitouTermos: { type: Boolean, default: false },
     dataAceiteTermos: { type: Date },
@@ -264,9 +269,10 @@ const arquivoSolicitacaoSchema = new mongoose.Schema({
 }, { _id: false });
 
 const solicitacaoPecaSchema = new mongoose.Schema({
-    cliente: { type: mongoose.Schema.Types.ObjectId, ref: 'Usuario', required: true, index: true },
-    solicitante: { type: String, trim: true, default: '' },
-    tipoSolicitante: { type: String, trim: true, default: 'cliente' },
+    cliente: { type: mongoose.Schema.Types.ObjectId, ref: 'Usuario', default: null, index: true },
+    solicitante: { type: String, required: true, trim: true, maxlength: 120 },
+    whatsapp: { type: String, required: true, trim: true, maxlength: 15 },
+    tipoSolicitante: { type: String, trim: true, default: 'publico' },
     peca: { type: String, required: true, trim: true },
     categoria: { type: mongoose.Schema.Types.ObjectId, ref: 'Categoria', required: true, index: true },
     descricao: { type: String, required: true, trim: true },
@@ -301,38 +307,6 @@ mongoose.connect(process.env.MONGO_URI)
   .catch(err => console.error("❌ ERRO CRÍTICO NO BANCO:", err.message));
 
 
-  // ==========================================
-// MODELO DE MENSAGENS (COM AUTODESTRUIÇÃO EM 24H)
-// ==========================================
-const anexoMensagemSchema = new mongoose.Schema({
-    nome: { type: String, required: true, trim: true, maxlength: 160 },
-    tipo: { type: String, required: true, trim: true, maxlength: 120 },
-    tamanho: { type: Number, required: true, min: 1 },
-    base64: { type: String, required: true }
-}, { _id: false });
-
-const orcamentoMensagemSchema = new mongoose.Schema({
-    descricao: { type: String, required: true, trim: true, maxlength: 3000 },
-    valorTotal: { type: Number, required: true, min: 0.01 },
-    prazo: { type: String, trim: true, maxlength: 200, default: '' },
-    observacoes: { type: String, trim: true, maxlength: 2000, default: '' },
-    status: { type: String, enum: ['enviado', 'aprovado', 'recusado'], default: 'enviado' },
-    respostaPor: { type: String, trim: true, default: '' },
-    respostaData: { type: Date, default: null }
-}, { _id: false });
-
-const MensagensSchema = new mongoose.Schema({
-    remetente: { type: String, required: true },
-    destinatario: { type: String, required: true },
-    texto: { type: String, default: '' },
-    tipoMensagem: { type: String, enum: ['texto', 'anexo', 'orcamento'], default: 'texto' },
-    anexos: { type: [anexoMensagemSchema], default: [] },
-    orcamento: { type: orcamentoMensagemSchema, default: null },
-    lida: { type: Boolean, default: false },
-    dataEnvio: { type: Date, default: Date.now, expires: 86400 } 
-});
-
-const Mensagem = mongoose.model('Mensagens', MensagensSchema);
 
 // --- 👑 CRIAÇÃO/RESETE AUTOMÁTICO DA CONTA ADMIN (CORRIGIDO) ---
 async function verificarCriarAdmin() {
@@ -410,8 +384,9 @@ const pedidoSchema = new mongoose.Schema({
     nomeProduto: { type: String },
     idLoja: { type: String, index: true },
     lojaDona: { type: String },
-    idCliente: { type: String, required: true },
+    idCliente: { type: String, default: '' },
     nomeCliente: { type: String },
+    whatsappCliente: { type: String, trim: true, default: '' },
     valorTotal: { type: Number },
     valorProduto: { type: Number, default: null },
     valorFrete: { type: Number, default: 0 },
@@ -516,6 +491,13 @@ const centavosParaDecimal = (centavos) => {
     const fracao = (centavos % 100n).toString().padStart(2, '0');
     return `${reais}.${fracao}`;
 };
+
+function normalizarWhatsAppBrasil(valor) {
+    const digitos = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (/^55\d{10,11}$/.test(digitos)) return digitos;
+    if (/^\d{10,11}$/.test(digitos)) return `55${digitos}`;
+    return '';
+}
 
 function calcularRepassePedidoCentavos(pedido) {
     const totalCentavos = valorParaCentavos(String(pedido.valorTotal ?? '0'));
@@ -756,6 +738,9 @@ const verificarToken = (req, res, next) => {
     const token = correspondencia[1].trim();
     try {
         const decodificado = jwt.verify(token, process.env.JWT_SECRET);
+        if (!decodificado.isAdmin && String(decodificado.tipo || '').trim().toLowerCase() !== 'loja') {
+            return res.status(403).json({ error: 'Acesso autenticado disponível apenas para lojistas.' });
+        }
         req.user = decodificado;
         next();
     } catch (err) {
@@ -796,400 +781,10 @@ const exigirPermissao = (tiposPermitidos) => {
 
 // --- ROTAS DA API ---
 
-// A. ROTAS DE CADASTRO ADICIONADAS E BLINDADAS
-async function enviarCodigoAtivacao(email, nome, codigo) {
-    const nomeSeguroEmail = escaparHTMLDeEmail(nome);
-    const textoEmail = `Obrigado por se registar! O seu código de verificação é: ${codigo}. Introduza este código para ativar a sua conta.`;
-    const mailOptions = {
-        from: process.env.SMTP_FROM,
-        replyTo: process.env.SMTP_USER,
-        to: email,
-        subject: 'Código de Ativação - Peça Bruta 🔐',
-        text: textoEmail,
-        html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
-            <p>Olá, <strong>${nomeSeguroEmail}</strong>.</p>
-            <p>Obrigado por se registar! O seu código de verificação é:</p>
-            <p style="font-size: 28px; font-weight: bold; letter-spacing: 5px;">${codigo}</p>
-            <p>Introduza este código para ativar a sua conta. Ele é válido por 15 minutos.</p>
-        </div>`
-    };
-
-    let timeoutEnvio;
-    return Promise.race([
-        transporter.sendMail(mailOptions),
-        new Promise((_, reject) => {
-            timeoutEnvio = setTimeout(() => {
-                const erroTimeout = new Error('Tempo limite excedido ao enviar o código de ativação.');
-                erroTimeout.code = 'ETIMEDOUT';
-                reject(erroTimeout);
-            }, 12000);
-        })
-    ]).finally(() => clearTimeout(timeoutEnvio));
-}
-
-app.post(['/api/registrar', '/api/registro'], cadastroLimiter, async (req, res) => {
-    try {
-        const { nome, email, senha, cpf, telefone, aceitouTermos, turnstileToken } = req.body;
-
-        if (!nome || !email || !senha || !cpf || !telefone || typeof nome !== 'string' || typeof email !== 'string' || typeof senha !== 'string') {
-            return res.status(400).json({ error: 'Preencha todos os campos corretamente.' });
-        }
-
-        // Turnstile é obrigatório no cadastro; a chave secreta permanece apenas no ambiente do servidor.
-        const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
-        if (!turnstileSecret) {
-            console.error('TURNSTILE_SECRET_KEY não está configurada no ambiente do servidor.');
-            return res.status(503).json({ error: 'A validação de segurança está temporariamente indisponível. Tente novamente mais tarde.' });
-        }
-        if (typeof turnstileToken !== 'string' || !turnstileToken.trim()) {
-            return res.status(400).json({ error: 'Conclua a validação de segurança para continuar.' });
-        }
-
-        try {
-            const formData = new URLSearchParams();
-            formData.append('secret', turnstileSecret);
-            formData.append('response', turnstileToken.trim());
-            const remoteIp = req.ip || req.socket?.remoteAddress;
-            if (remoteIp) formData.append('remoteip', remoteIp);
-
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 10000);
-            let turnstileFetch;
-            try {
-                turnstileFetch = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-                    method: 'POST',
-                    body: formData,
-                    signal: controller.signal
-                });
-            } finally {
-                clearTimeout(timeout);
-            }
-            if (!turnstileFetch.ok) {
-                console.error(`Cloudflare Turnstile Siteverify respondeu com HTTP ${turnstileFetch.status}.`);
-                return res.status(503).json({ error: 'Não foi possível validar a segurança agora. Tente novamente.' });
-            }
-            const turnstileResult = await turnstileFetch.json();
-            
-            if (turnstileResult.success !== true) {
-                console.warn('Validação Turnstile rejeitada:', turnstileResult['error-codes'] || []);
-                return res.status(403).json({ error: 'Validação de segurança anti-bot falhou. Tente novamente.' });
-            }
-        } catch (turnstileError) {
-            console.error('Falha ao consultar Cloudflare Turnstile:', turnstileError.name || 'erro');
-            return res.status(503).json({ error: 'Não foi possível validar a segurança agora. Tente novamente.' });
-        }
-
-        // MELHORIA: Bloqueio caso Termos não tenham sido aceitos
-        if (!aceitouTermos) {
-            return res.status(400).json({ error: 'Você precisa aceitar os Termos de Uso e Política de Privacidade.' });
-        }
-
-        const smtpConfigurado = Boolean(
-            process.env.SMTP_HOST &&
-            Number(process.env.SMTP_PORT) > 0 &&
-            process.env.SMTP_USER &&
-            process.env.SMTP_PASS &&
-            process.env.SMTP_FROM
-        );
-        if (!smtpConfigurado) {
-            console.error('Cadastro indisponível: configuração SMTP incompleta no ambiente do servidor.');
-            return res.status(503).json({
-                error: 'O serviço de envio do código está temporariamente indisponível. Tente novamente mais tarde.',
-                errorCode: 'SMTP_CONFIG_MISSING'
-            });
-        }
-
-        try {
-            await transporter.verify();
-        } catch (smtpError) {
-            console.error('[SMTP] Falha detalhada ao conectar/verificar antes do cadastro:', smtpError);
-            return res.status(503).json({
-                error: 'Não foi possível conectar ao serviço de e-mail. Nenhuma conta foi criada; tente novamente mais tarde.',
-                errorCode: 'SMTP_UNAVAILABLE'
-            });
-        }
-
-        const senhaRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
-        if (!senhaRegex.test(senha)) {
-            return res.status(400).json({ error: 'A senha deve conter no mínimo 8 caracteres, incluindo letras e números.' });
-        }
-
-        if (!validarCPF(cpf)) {
-            return res.status(400).json({ error: 'O número de CPF informado é inválido.' });
-        }
-
-        const emailSanitizado = email.trim().toLowerCase();
-        const cpfSanitizado = cpf.replace(/\D/g, '');
-        const telefoneSanitizado = telefone.replace(/\D/g, '');
-
-        const usuarioExistente = await Usuario.findOne({ email: emailSanitizado });
-        if (usuarioExistente) {
-            // Recupera o fluxo se a conta foi salva, mas a tela de ativação não chegou a abrir.
-            // Exige o CPF já vinculado à conta e não cria um segundo usuário.
-            const cpfExistenteDoUsuario = String(usuarioExistente.cpf || '').replace(/\D/g, '');
-            if (!usuarioExistente.emailVerificado && cpfExistenteDoUsuario === cpfSanitizado) {
-                const codigoVerificacao = crypto.randomInt(100000, 1000000).toString();
-                const dataExpiracao = new Date();
-                dataExpiracao.setMinutes(dataExpiracao.getMinutes() + 15);
-                usuarioExistente.tokenVerificacao = codigoVerificacao;
-                usuarioExistente.tokenExpiracao = dataExpiracao;
-                await usuarioExistente.save();
-
-                try {
-                    const resultadoEmail = await enviarCodigoAtivacao(
-                        usuarioExistente.email,
-                        usuarioExistente.nome,
-                        codigoVerificacao
-                    );
-                    console.log(`📩 Novo código de ativação aceito pelo SMTP para ${usuarioExistente.email}.`, resultadoEmail.messageId);
-                } catch (mailErr) {
-                    console.error(`[SMTP] Falha detalhada ao reenviar ativação para ${usuarioExistente.email}:`, mailErr);
-                    return res.status(503).json({
-                        success: false,
-                        pendingActivation: true,
-                        emailSent: false,
-                        email: usuarioExistente.email,
-                        nome: usuarioExistente.nome,
-                        error: 'Sua conta continua pendente, mas o código não pôde ser enviado agora. Tente novamente mais tarde.'
-                    });
-                }
-
-                return res.status(201).json({
-                    success: true,
-                    pendingActivation: true,
-                    emailSent: true,
-                    email: usuarioExistente.email,
-                    nome: usuarioExistente.nome,
-                    message: 'Um novo código de ativação foi enviado. Informe-o para concluir o cadastro.'
-                });
-            }
-            return res.status(400).json({ error: 'Este e-mail já está cadastrado no sistema.' });
-        }
-
-        const cpfExistente = await Usuario.findOne({ cpf: cpfSanitizado });
-        if (cpfExistente) {
-            return res.status(400).json({ error: 'Este número de CPF já encontra-se vinculado a outro usuário.' });
-        }
-
-        const salt = await bcrypt.genSalt(10);
-        const senhaHash = await bcrypt.hash(senha, salt);
-        const ipOrigem = req.headers['x-forwarded-for'] || req.socket.remoteAddress || req.ip;
-
-        // MELHORIA: Geração de Token Numérico (6 dígitos)
-        const codigoVerificacao = crypto.randomInt(100000, 1000000).toString();
-        
-        // Define a expiração para 15 minutos a partir de agora
-        const dataExpiracao = new Date();
-        dataExpiracao.setMinutes(dataExpiracao.getMinutes() + 15);
-
-        const novoUsuario = new Usuario({
-            nome: nome.trim(),
-            email: emailSanitizado,
-            senha: senhaHash,
-            tipo: "cliente",
-            fotoPerfil: "",
-            bio: "",
-            cpf: cpfSanitizado,
-            telefone: telefoneSanitizado,
-            aceitouTermos: true,
-            dataAceiteTermos: new Date(),
-            ipAceite: ipOrigem,
-            emailVerificado: false,
-            tokenVerificacao: codigoVerificacao,
-            tokenExpiracao: dataExpiracao,
-            enderecos: [] // Inicia com a lista de endereços vazia
-        });
-
-        await novoUsuario.save();
-
-        try {
-            const resultadoEmail = await enviarCodigoAtivacao(emailSanitizado, nome.trim(), codigoVerificacao);
-            console.log(`📩 E-mail de ativação aceito pelo SMTP para ${emailSanitizado}.`, resultadoEmail.messageId);
-        } catch (mailErr) {
-            console.error(`[SMTP] Falha detalhada ao enviar ativação para ${emailSanitizado}:`, mailErr);
-            return res.status(503).json({
-                success: false,
-                pendingActivation: true,
-                emailSent: false,
-                email: emailSanitizado,
-                nome: nome.trim(),
-                error: 'Sua conta foi salva como pendente, mas o código não pôde ser enviado agora. Use Reenviar Código para tentar novamente.'
-            });
-        }
-
-        res.status(201).json({
-            success: true,
-            emailSent: true,
-            email: emailSanitizado,
-            nome: nome.trim(),
-            message: 'Usuário cadastrado como pendente. Informe o código enviado ao seu e-mail para ativar a conta.'
-        });
-
-    } catch (err) {
-        if (err.code === 11000) return res.status(400).json({ error: 'Identificador único duplicado no banco de dados.' });
-        console.error("Erro seguro no registro:", err.message);
-        res.status(500).json({ error: 'Erro interno ao processar o cadastro.' });
-    }
+// Cadastro e login com conta são exclusivos para lojistas.
+app.post(['/api/registrar', '/api/registro'], cadastroLimiter, (req, res) => {
+    return res.status(410).json({ error: 'Cadastro de comprador removido. O acesso com conta é exclusivo para lojistas.' });
 });
-
-// NOVA ROTA: Verificação de Código Numérico
-app.post('/api/verificar-codigo', async (req, res) => {
-    try {
-        const { email, codigo } = req.body;
-
-        if (!email || typeof codigo !== 'string' || !/^\d{6}$/.test(codigo.trim())) {
-            return res.status(400).json({ error: 'E-mail e código são obrigatórios.' });
-        }
-
-        const emailSanitizado = email.trim().toLowerCase();
-        const codigoSanitizado = codigo.trim();
-
-        const usuario = await Usuario.findOne({ email: emailSanitizado });
-
-        if (!usuario) {
-            return res.status(404).json({ error: 'Nenhum usuário encontrado com este e-mail.' });
-        }
-
-        if (usuario.emailVerificado) {
-            return res.status(400).json({ error: 'Esta conta já foi ativada. Você pode fazer login.' });
-        }
-
-        // Verifica se o código bate
-        if (usuario.tokenVerificacao !== codigoSanitizado) {
-            return res.status(400).json({ error: 'Código de ativação inválido ou incorreto.' });
-        }
-
-        // Verifica a expiração
-        if (!usuario.tokenExpiracao || new Date() > usuario.tokenExpiracao) {
-            return res.status(400).json({ error: 'Este código expirou. Por favor, solicite um novo código.' });
-        }
-
-        // Ativa a conta e limpa os tokens
-        usuario.emailVerificado = true;
-        usuario.tokenVerificacao = undefined; 
-        usuario.tokenExpiracao = undefined;
-        await usuario.save();
-
-        res.json({ success: true, message: 'Conta ativada com sucesso! Você já pode fazer login.' });
-    } catch (err) {
-        console.error("Erro na verificação de código:", err.message);
-        res.status(500).json({ error: 'Erro interno ao verificar o código.' });
-    }
-});
-
-// NOVA ROTA: Reenvio de Código Numérico
-app.post('/api/reenviar-codigo', cadastroLimiter, async (req, res) => {
-    try {
-        const { email } = req.body;
-
-        if (!email || typeof email !== 'string') {
-            return res.status(400).json({ error: 'Por favor, informe um e-mail válido.' });
-        }
-
-        const emailSanitizado = email.trim().toLowerCase();
-        const usuario = await Usuario.findOne({ email: emailSanitizado });
-
-        if (!usuario) {
-            return res.status(404).json({ error: 'Nenhuma conta encontrada com este endereço de e-mail.' });
-        }
-
-        if (usuario.emailVerificado) {
-            return res.status(400).json({ error: 'Esta conta já está verificada. Você já pode fazer login.' });
-        }
-
-        const smtpConfigurado = Boolean(
-            process.env.SMTP_HOST &&
-            Number(process.env.SMTP_PORT) > 0 &&
-            process.env.SMTP_USER &&
-            process.env.SMTP_PASS &&
-            process.env.SMTP_FROM
-        );
-        if (!smtpConfigurado) {
-            console.error('Reenvio de ativação indisponível: configuração SMTP incompleta no ambiente do servidor.');
-            return res.status(503).json({
-                error: 'O serviço de e-mail está temporariamente indisponível. Tente novamente mais tarde.',
-                errorCode: 'SMTP_CONFIG_MISSING'
-            });
-        }
-
-        // Gera novo código
-        const novoCodigo = crypto.randomInt(100000, 1000000).toString();
-        
-        // Define a expiração para 15 minutos a partir de agora
-        const dataExpiracao = new Date();
-        dataExpiracao.setMinutes(dataExpiracao.getMinutes() + 15);
-
-        usuario.tokenVerificacao = novoCodigo;
-        usuario.tokenExpiracao = dataExpiracao;
-        await usuario.save();
-
-        let timeoutEnvio;
-        try {
-            const nomeSeguroEmail = escaparHTMLDeEmail(usuario.nome.trim());
-            const textoEmail = `Obrigado por se registar! O seu código de verificação é: ${novoCodigo}. Introduza este código para ativar a sua conta.`;
-            const mailOptions = {
-                from: process.env.SMTP_FROM,
-                replyTo: process.env.SMTP_USER,
-                to: emailSanitizado,
-                subject: 'Código de Ativação - Peça Bruta 🔐',
-                text: textoEmail,
-                html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
-                    <p>Olá, <strong>${nomeSeguroEmail}</strong>.</p>
-                    <p>Obrigado por se registar! O seu código de verificação é:</p>
-                    <p style="font-size: 28px; font-weight: bold; letter-spacing: 5px;">${novoCodigo}</p>
-                    <p>Introduza este código para ativar a sua conta. Ele é válido por 15 minutos.</p>
-                </div>`
-            };
-            const resultadoEmail = await Promise.race([
-                transporter.sendMail(mailOptions),
-                new Promise((_, reject) => {
-                    timeoutEnvio = setTimeout(() => {
-                        const erroTimeout = new Error('Tempo limite excedido ao reenviar o código de ativação.');
-                        erroTimeout.code = 'ETIMEDOUT';
-                        reject(erroTimeout);
-                    }, 12000);
-                })
-            ]);
-            console.log(`📩 Código de verificação reenviado para ${emailSanitizado}.`, resultadoEmail.messageId);
-        } catch (mailErr) {
-            const errorCode = /^[A-Z0-9_-]{1,40}$/i.test(String(mailErr.code || ''))
-                ? String(mailErr.code).toUpperCase()
-                : 'SMTP_SEND_FAILED';
-            console.error('Falha ao reenviar código de ativação:', {
-                code: errorCode,
-                command: mailErr.command || undefined,
-                responseCode: Number(mailErr.responseCode) || undefined,
-                message: mailErr.message
-            });
-            return res.status(503).json({
-                error: `Falha no envio do e-mail (${errorCode}). Tente novamente mais tarde.`,
-                errorCode
-            });
-        } finally {
-            clearTimeout(timeoutEnvio);
-        }
-
-        res.json({ success: true, message: 'Código de ativação reenviado com sucesso. Verifique sua caixa de entrada.' });
-
-    } catch (err) {
-        console.error("Erro no reenvio de código:", err.message);
-        res.status(500).json({ error: 'Erro interno ao processar a solicitação de reenvio.' });
-    }
-});
-
-// GET /api/parceiros - Rota PÚBLICA para listar lojas no Feed
-app.get('/api/parceiros', async (req, res) => {
-    try {
-        // Puxa APENAS usuários do tipo loja e APENAS os campos de nome e foto
-        const lojas = await Usuario.find({ tipo: 'loja' }).select('nome fotoPerfil');
-        res.json({ success: true, lojas });
-    } catch (err) {
-        console.error("Erro ao buscar parceiros:", err.message);
-        res.status(500).json({ error: 'Erro interno ao buscar parceiros.' });
-    }
-});
-
-
 app.post(['/api/solicitacao', '/api/cadastro-empresa'], cadastroLimiter, async (req, res) => {
     try {
         const { loja, cnpj, email, senha, whatsapp, instagram, site } = req.body;
@@ -1261,6 +856,9 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
         const emailAdminSistema = 'cayofelipe1506@gmail.com';
         const isAdminAccount = emailSanitizado === emailAdminSistema;
+        if (!isAdminAccount && String(user.tipo || '').trim().toLowerCase() !== 'loja') {
+            return res.status(403).json({ error: 'Acesso com conta disponível apenas para lojistas.' });
+        }
         const senhaAdminConfigurada = String(process.env.ADMIN_PASS || '');
         const hashSenhaInformada = crypto.createHash('sha256').update(senha).digest();
         const hashSenhaAdmin = crypto.createHash('sha256').update(senhaAdminConfigurada).digest();
@@ -1562,22 +1160,21 @@ app.get('/api/categorias', async (req, res) => {
     }
 });
 
-// A solicitação é criada por um usuário autenticado e fica disponível às lojas.
-app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja']), async (req, res) => {
+// Qualquer visitante pode enviar uma solicitação; os dados ficam persistidos no MongoDB.
+app.post('/api/solicitacoes', solicitacaoPublicaLimiter, async (req, res) => {
     try {
-        const idCliente = String(req.user?.id || req.user?._id || '').trim();
-        if (!mongoose.Types.ObjectId.isValid(idCliente)) {
-            return res.status(401).json({ error: 'Token inválido ou sem ID de usuário.' });
+        const { nome, whatsapp, peca, categoria, descricao, cep, cidade, uf, rua, referencia, arquivos } = req.body;
+        const nomeSolicitante = String(nome || '').trim().replace(/\s+/g, ' ');
+        const whatsappNormalizado = normalizarWhatsAppBrasil(whatsapp);
+        if (nomeSolicitante.length < 2 || nomeSolicitante.length > 120) {
+            return res.status(400).json({ error: 'Informe seu nome (entre 2 e 120 caracteres).' });
         }
-
-        const usuario = await Usuario.findById(idCliente);
-        if (!usuario || String(usuario.tipo || '').trim().toLowerCase() !== String(req.user.tipo || '').trim().toLowerCase()) {
-            return res.status(403).json({ error: 'Não foi possível validar o usuário da solicitação.' });
+        if (!/^55\d{10,11}$/.test(whatsappNormalizado)) return res.status(400).json({ error: 'Informe um WhatsApp válido com DDD.' });
+        if (![peca, categoria, descricao, cep, cidade, uf, rua, referencia].every((valor) => String(valor || '').trim())) {
+            return res.status(400).json({ error: 'Preencha os dados da peça e todos os campos de localização.' });
         }
-
-        const { peca, categoria, descricao, cep, cidade, uf, rua, referencia, arquivos } = req.body;
-        if (![peca, categoria, descricao, cep, cidade, rua, referencia].every((valor) => String(valor || '').trim())) {
-            return res.status(400).json({ error: 'Preencha os dados do pedido e do endereço antes de enviar.' });
+        if (String(peca).trim().length > 180 || String(descricao).trim().length > 5000) {
+            return res.status(400).json({ error: 'O nome da peça ou a descrição ultrapassa o limite permitido.' });
         }
 
         const categoriaTexto = String(categoria).trim();
@@ -1586,21 +1183,25 @@ app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja'
             : await Categoria.findOne({ nome: categoriaTexto }).collation({ locale: 'pt', strength: 2 });
         if (!categoriaDb) return res.status(400).json({ error: 'A categoria selecionada não existe no cadastro da plataforma.' });
 
+        if (arquivos !== undefined && !Array.isArray(arquivos)) return res.status(400).json({ error: 'A lista de anexos é inválida.' });
+        if (Array.isArray(arquivos) && arquivos.length > 5) return res.status(400).json({ error: 'Anexe no máximo 5 arquivos por solicitação.' });
         const arquivosNormalizados = Array.isArray(arquivos) ? arquivos.map((arquivo) => ({
             nome: String(arquivo?.nome || '').trim(),
             tipo: String(arquivo?.tipo || '').trim(),
             base64: String(arquivo?.base64 || '')
         })) : [];
-        if (arquivosNormalizados.some((arquivo) => !arquivo.base64 || !/^(image|video|audio)\//i.test(arquivo.tipo))) {
+        if (arquivosNormalizados.some((arquivo) => !arquivo.base64 || arquivo.base64.length > 12 * 1024 * 1024 || !/^(image|video|audio)\//i.test(arquivo.tipo))) {
             return res.status(400).json({ error: 'Um ou mais arquivos anexados não são válidos.' });
         }
 
         const ufDaCidade = String(cidade || '').match(/(?:-|–|\/|,)\s*([A-Za-z]{2})\s*$/)?.[1] || '';
         const ufNormalizada = String(uf || ufDaCidade).trim().toUpperCase();
+        if (!REGIAO_POR_UF[ufNormalizada]) return res.status(400).json({ error: 'Selecione um Estado/UF válido.' });
         const novaSolicitacaoPeca = await SolicitacaoPeca.create({
-            cliente: usuario._id,
-            solicitante: usuario.nome,
-            tipoSolicitante: usuario.tipo,
+            cliente: null,
+            solicitante: nomeSolicitante,
+            whatsapp: whatsappNormalizado,
+            tipoSolicitante: 'publico',
             peca: String(peca).trim(),
             categoria: categoriaDb._id,
             descricao: String(descricao).trim(),
@@ -1611,6 +1212,33 @@ app.post('/api/solicitacoes', verificarToken, exigirPermissao(['cliente', 'loja'
             referencia: String(referencia).trim(),
             arquivos: arquivosNormalizados
         });
+
+        const linkMural = 'https://pecabruta.com.br/pedidos-loja.html';
+        void (async () => {
+            try {
+                const lojas = await Usuario.find({ tipo: 'loja', email: { $type: 'string', $ne: '' } }).select('email').lean();
+                const destinatarios = [...new Set(lojas.map((loja) => String(loja.email || '').trim().toLowerCase()).filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+                if (!destinatarios.length) return;
+
+                const texto = `Nova solicitação no mural da Peça Bruta.\nPeça: ${novaSolicitacaoPeca.peca}\nLocal: ${novaSolicitacaoPeca.cidade} - ${novaSolicitacaoPeca.uf}\nAcesse: ${linkMural}`;
+                const html = `<div style="font-family:Arial,sans-serif;color:#222;line-height:1.6;max-width:560px;margin:auto;padding:20px"><h2 style="color:#e65316">Nova solicitação na Peça Bruta</h2><p>Uma pessoa solicitou a peça <strong>${escaparHTMLDeEmail(novaSolicitacaoPeca.peca)}</strong>.</p><p>Local: ${escaparHTMLDeEmail(novaSolicitacaoPeca.cidade)} - ${escaparHTMLDeEmail(novaSolicitacaoPeca.uf)}</p><p><a href="${linkMural}" style="color:#e65316">Ver solicitação no mural</a></p></div>`;
+                const lote = 50;
+                for (let inicio = 0; inicio < destinatarios.length; inicio += lote) {
+                    await transporter.sendMail({
+                        from: process.env.SMTP_FROM,
+                        replyTo: process.env.SMTP_USER,
+                        to: process.env.SMTP_USER,
+                        bcc: destinatarios.slice(inicio, inicio + lote),
+                        subject: `Nova solicitação de peça - ${String(novaSolicitacaoPeca.peca).slice(0, 100)} | Peça Bruta`,
+                        text: texto,
+                        html
+                    });
+                }
+                console.log(`Notificação da solicitação ${novaSolicitacaoPeca._id} enviada a ${destinatarios.length} lojas.`);
+            } catch (erroEmail) {
+                console.error(`Falha ao notificar lojas sobre a solicitação ${novaSolicitacaoPeca._id}:`, erroEmail);
+            }
+        })();
 
         return res.status(201).json({ success: true, solicitacao: novaSolicitacaoPeca });
     } catch (erro) {
@@ -1649,50 +1277,6 @@ app.get('/api/solicitacoes/abertas', verificarToken, exigirPermissao(['loja']), 
     }
 });
 
-// Avisa o cliente quando um lojista inicia contato pelo mural de solicitações.
-app.post('/api/solicitacoes/:id/contatar', verificarToken, exigirPermissao(['loja']), async (req, res) => {
-    try {
-        const loja = await buscarLojaDoMural(req.user);
-        if (!loja) return res.status(404).json({ error: 'Loja não encontrada para o usuário autenticado.' });
-        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
-            return res.status(400).json({ error: 'Identificador de solicitação inválido.' });
-        }
-
-        const solicitacao = await SolicitacaoPeca.findById(req.params.id).select('cliente peca').lean();
-        if (!solicitacao) return res.status(404).json({ error: 'Solicitação não encontrada.' });
-
-        const cliente = await Usuario.findById(solicitacao.cliente).select('nome email').lean();
-        if (!cliente?.email) {
-            return res.status(404).json({ error: 'Não foi possível localizar o e-mail do cliente desta solicitação.' });
-        }
-
-        const nomeCliente = String(cliente.nome || 'Cliente').trim();
-        const nomePeca = String(solicitacao.peca || 'peça solicitada').replace(/[\r\n]+/g, ' ').trim().slice(0, 180);
-        const textoEmail = `Olá ${nomeCliente}! Um lojista na plataforma Peça Bruta tem o item que você solicitou (${nomePeca}) e acabou de iniciar um chat com você. Acesse sua Central de Negociações para responder e fechar negócio!`;
-        const linkMensagens = 'https://pecabruta.com.br/mensagens.html';
-        const mailOptions = {
-            from: process.env.SMTP_FROM,
-            replyTo: process.env.SMTP_USER,
-            to: cliente.email,
-            subject: `Boas notícias! Um lojista encontrou sua peça: ${nomePeca}`,
-            text: `${textoEmail}\n\n${linkMensagens}`,
-            html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
-                <p>Olá <strong>${escaparHTMLDeEmail(nomeCliente)}</strong>! Um lojista na plataforma Peça Bruta tem o item que você solicitou (<strong>${escaparHTMLDeEmail(nomePeca)}</strong>) e acabou de iniciar um chat com você.</p>
-                <p><a href="${linkMensagens}" style="color: #d94b12;">Acesse sua Central de Negociações para responder e fechar negócio!</a></p>
-            </div>`
-        };
-
-        void transporter.sendMail(mailOptions)
-            .then((resultado) => console.log(`📩 Aviso de lojista interessado na solicitação ${solicitacao._id} enviado ao cliente ${cliente.email}.`, resultado.messageId))
-            .catch((erroEmail) => console.error(`Falha ao notificar cliente sobre a solicitação ${solicitacao._id}:`, erroEmail.message, erroEmail.response || ''));
-
-        return res.status(202).json({ success: true, message: 'Aviso ao cliente iniciado.' });
-    } catch (erro) {
-        console.error('Erro ao iniciar contato pela solicitação:', erro);
-        return res.status(500).json({ error: 'Não foi possível iniciar o aviso ao cliente.' });
-    }
-});
-
 app.put('/api/solicitacoes/:id/assumir', verificarToken, exigirPermissao(['loja']), async (req, res) => {
     try {
         const loja = await buscarLojaDoMural(req.user);
@@ -1720,35 +1304,6 @@ app.put('/api/solicitacoes/:id/assumir', verificarToken, exigirPermissao(['loja'
 
         if (!solicitacao) {
             return res.status(409).json({ error: 'Esta solicitação já foi assumida ou não está mais disponível.' });
-        }
-
-        try {
-            const clienteCriador = await Usuario.findById(solicitacao.cliente).select('email').lean();
-            if (clienteCriador?.email) {
-                void transporter.sendMail({
-                    from: process.env.SMTP_FROM || `"PEÇA BRUTA" <${process.env.SMTP_USER}>`,
-                    to: clienteCriador.email,
-                    subject: 'Atualização na sua solicitação - PEÇA BRUTA',
-                    html: `<div style="font-family: Arial, sans-serif; padding: 20px; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #eee; border-radius: 8px;">
-                              <h2 style="color: #ff4d00; text-align: center; font-family: 'Arial Black', sans-serif;">PEÇA BRUTA</h2>
-                              <p>Olá!</p>
-                              <p>Houve uma atualização na sua solicitação de peça. Um lojista parceiro acabou de responder ao seu pedido.</p>
-                              <div style="background-color: #f5f5f5; padding: 20px; text-align: center; border-radius: 8px; margin: 30px 0;">
-                                  <span style="font-size: 22px; font-weight: bold; letter-spacing: 1px; color: #333;">Solicitação atualizada</span>
-                              </div>
-                              <p style="font-size: 14px;">Acesse a sua conta na plataforma e verifique a sua aba de Mensagens para ver a resposta.</p>
-                              <p style="font-size: 12px; color: #777; margin-top: 30px; border-top: 1px solid #eee; padding-top: 15px;">Esta mensagem é uma atualização sobre a sua solicitação na plataforma Peça Bruta.</p>
-                           </div>`
-                }).then(() => {
-                    console.log('E-mail de solicitação assumida enviado ao cliente.');
-                }).catch(erroEmail => {
-                    console.error('Falha ao enviar e-mail de solicitação assumida:', erroEmail.message);
-                });
-            } else {
-                console.warn('Solicitação assumida, mas o cliente criador não possui e-mail cadastrado.');
-            }
-        } catch (erroBuscaEmail) {
-            console.error('Solicitação assumida, mas não foi possível localizar o e-mail do cliente:', erroBuscaEmail.message);
         }
 
         return res.json({ success: true, message: 'Solicitação assumida com sucesso.', solicitacaoId: solicitacao._id });
@@ -1872,358 +1427,6 @@ app.get('/api/produtos/:id/avaliacoes', async (req, res) => {
 });
 
 
-// ==========================================
-// ROTAS DO CHAT (API DE MENSAGENS)
-// ==========================================
-
-// Avisa a loja assim que o cliente inicia uma conversa pela página do produto.
-app.post('/api/produtos/:id/interesse-chat', verificarToken, async (req, res) => {
-    try {
-        const idCliente = String(req.user?.id || req.user?._id || '').trim();
-        if (!mongoose.Types.ObjectId.isValid(idCliente)) {
-            return res.status(401).json({ error: 'Token inválido ou sem ID de usuário.' });
-        }
-        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
-            return res.status(400).json({ error: 'Identificador de produto inválido.' });
-        }
-
-        const [cliente, produto] = await Promise.all([
-            Usuario.findById(idCliente).select('nome').lean(),
-            Produto.findById(req.params.id).select('idLoja nomeLoja titulo').lean()
-        ]);
-        if (!cliente) return res.status(404).json({ error: 'Usuário comprador não encontrado.' });
-        if (!produto) return res.status(404).json({ error: 'Produto não encontrado.' });
-
-        let loja = null;
-        if (mongoose.Types.ObjectId.isValid(String(produto.idLoja || ''))) {
-            loja = await Usuario.findOne({ _id: produto.idLoja, tipo: 'loja' })
-                .select('nome email')
-                .lean();
-        }
-        if (!loja && produto.nomeLoja) {
-            loja = await Usuario.findOne({ tipo: 'loja', nome: String(produto.nomeLoja).trim() })
-                .collation({ locale: 'pt', strength: 1 })
-                .select('nome email')
-                .lean();
-        }
-        if (!loja?.email) {
-            return res.status(404).json({ error: 'Não foi possível localizar o e-mail da loja deste produto.' });
-        }
-
-        // Evita enviar um aviso para a própria loja caso ela abra seu anúncio.
-        if (String(loja._id) === String(cliente._id)) {
-            return res.status(200).json({ success: true, skipped: true });
-        }
-
-        const nomeComprador = String(cliente.nome || 'Um usuário').trim();
-        const nomeProduto = String(produto.titulo || 'Produto').replace(/[\r\n]+/g, ' ').trim().slice(0, 180);
-        const textoEmail = `O usuário ${nomeComprador} iniciou um chat com você sobre o produto: ${nomeProduto}. Acesse a plataforma Peça Bruta para responder!`;
-        const linkMensagens = 'https://pecabruta.com.br/mensagens.html';
-        const mailOptions = {
-            from: process.env.SMTP_FROM,
-            replyTo: process.env.SMTP_USER,
-            to: loja.email,
-            subject: `Novo interesse no seu produto: ${nomeProduto}`,
-            text: `${textoEmail}\n\n${linkMensagens}`,
-            html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
-                <p>O usuário <strong>${escaparHTMLDeEmail(nomeComprador)}</strong> iniciou um chat com você sobre o produto: <strong>${escaparHTMLDeEmail(nomeProduto)}</strong>.</p>
-                <p><a href="${linkMensagens}" style="color: #d94b12;">Acesse a plataforma Peça Bruta para responder!</a></p>
-            </div>`
-        };
-
-        void transporter.sendMail(mailOptions)
-            .then((resultado) => console.log(`📩 Aviso de interesse no produto ${produto._id} enviado para ${loja.email}.`, resultado.messageId))
-            .catch((erroEmail) => console.error(`Falha ao notificar interesse no produto ${produto._id}:`, erroEmail.message, erroEmail.response || ''));
-
-        return res.status(202).json({ success: true, message: 'Aviso de interesse iniciado.' });
-    } catch (erro) {
-        console.error('Erro ao iniciar aviso de interesse no produto:', erro);
-        return res.status(500).json({ error: 'Não foi possível iniciar o aviso de interesse.' });
-    }
-});
-
-const MAX_ANEXOS_CHAT = 5;
-const MAX_ANEXO_CHAT_BYTES = 4 * 1024 * 1024;
-const MAX_TOTAL_ANEXOS_CHAT_BYTES = 5 * 1024 * 1024;
-const TIPOS_ANEXO_CHAT = new Set([
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-    'application/pdf', 'text/plain', 'application/msword',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-]);
-
-async function obterUsuarioChatAutenticado(req) {
-    const id = String(req.user?.id || req.user?._id || '').trim();
-    if (!mongoose.Types.ObjectId.isValid(id)) return null;
-    return Usuario.findById(id).select('nome tipo').lean();
-}
-
-function normalizarNomeChat(nome) {
-    return String(nome || '').trim().toLocaleUpperCase('pt-BR');
-}
-
-function normalizarAnexosChat(arquivos) {
-    if (!Array.isArray(arquivos) || arquivos.length > MAX_ANEXOS_CHAT) {
-        const erro = new Error(`Envie no máximo ${MAX_ANEXOS_CHAT} arquivos por mensagem.`);
-        erro.statusCode = 400;
-        throw erro;
-    }
-
-    let totalBytes = 0;
-    const anexos = arquivos.map((arquivo) => {
-        const tipo = String(arquivo?.tipo || '').trim().toLowerCase();
-        let base64 = String(arquivo?.base64 || '').trim();
-        const dataUri = base64.match(/^data:([^;,]+);base64,/i);
-        if (dataUri) {
-            if (tipo && tipo !== dataUri[1].toLowerCase()) {
-                const erro = new Error('O tipo informado não corresponde ao arquivo anexado.');
-                erro.statusCode = 400;
-                throw erro;
-            }
-            base64 = base64.slice(dataUri[0].length);
-        }
-        base64 = base64.replace(/\s/g, '');
-        if (!TIPOS_ANEXO_CHAT.has(tipo) || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
-            const erro = new Error('Formato de arquivo não permitido no chat.');
-            erro.statusCode = 400;
-            throw erro;
-        }
-
-        const buffer = Buffer.from(base64, 'base64');
-        if (!buffer.length || buffer.length > MAX_ANEXO_CHAT_BYTES || buffer.toString('base64').replace(/=+$/, '') !== base64.replace(/=+$/, '')) {
-            const erro = new Error('Um arquivo está vazio, inválido ou excede 4 MB.');
-            erro.statusCode = 400;
-            throw erro;
-        }
-        totalBytes += buffer.length;
-        if (totalBytes > MAX_TOTAL_ANEXOS_CHAT_BYTES) {
-            const erro = new Error('O total de anexos por mensagem não pode ultrapassar 5 MB.');
-            erro.statusCode = 400;
-            throw erro;
-        }
-
-        const nome = String(arquivo?.nome || 'arquivo').replace(/[\\/\u0000-\u001f]/g, '').trim().slice(0, 160) || 'arquivo';
-        return { nome, tipo, tamanho: buffer.length, base64 };
-    });
-    return anexos;
-}
-
-// 1. PORTA DE ENVIO: grava mensagens, anexos e orçamentos vinculados à sessão autenticada.
-app.post('/api/mensagens', verificarToken, async (req, res) => {
-    try {
-        const usuario = await obterUsuarioChatAutenticado(req);
-        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para enviar mensagens.' });
-
-        const tipoAtual = String(usuario.tipo || '').trim().toLowerCase();
-        if (!['cliente', 'loja'].includes(tipoAtual)) return res.status(403).json({ error: 'Este tipo de conta não pode usar o chat.' });
-
-        const remetente = normalizarNomeChat(usuario.nome);
-        const destinatarioInformado = normalizarNomeChat(req.body?.destinatario);
-        if (!remetente || !destinatarioInformado || remetente === destinatarioInformado) {
-            return res.status(400).json({ error: 'Selecione um destinatário válido para a conversa.' });
-        }
-
-        const tipoDestino = tipoAtual === 'loja' ? 'cliente' : 'loja';
-        const destinatarioUsuario = await Usuario.findOne({ tipo: tipoDestino, nome: destinatarioInformado })
-            .collation({ locale: 'pt', strength: 1 })
-            .select('nome tipo')
-            .lean();
-        if (!destinatarioUsuario) return res.status(404).json({ error: 'Não foi possível localizar o participante desta conversa.' });
-        const destinatario = normalizarNomeChat(destinatarioUsuario.nome);
-
-        const tipoMensagem = String(req.body?.tipoMensagem || 'texto').trim().toLowerCase();
-        const texto = String(req.body?.texto || '').trim().slice(0, 5000);
-        let anexos = [];
-        let orcamento = null;
-
-        if (tipoMensagem === 'anexo') {
-            anexos = normalizarAnexosChat(req.body?.anexos);
-            if (!anexos.length) return res.status(400).json({ error: 'Selecione ao menos um arquivo para enviar.' });
-        } else if (tipoMensagem === 'orcamento') {
-            if (String(usuario.tipo || '').toLowerCase() !== 'loja') {
-                return res.status(403).json({ error: 'Somente uma loja pode enviar um orçamento.' });
-            }
-            const entrada = req.body?.orcamento || {};
-            const descricao = String(entrada.descricao || texto).trim().slice(0, 3000);
-            const valorInformado = Number(entrada.valorTotal);
-            if (!descricao || !Number.isFinite(valorInformado) || valorInformado <= 0 || valorInformado > 100000000) {
-                return res.status(400).json({ error: 'Informe os itens e um valor total válido para o orçamento.' });
-            }
-            orcamento = {
-                descricao,
-                valorTotal: Math.round((valorInformado + Number.EPSILON) * 100) / 100,
-                prazo: String(entrada.prazo || '').trim().slice(0, 200),
-                observacoes: String(entrada.observacoes || '').trim().slice(0, 2000),
-                status: 'enviado'
-            };
-        } else if (tipoMensagem !== 'texto') {
-            return res.status(400).json({ error: 'Tipo de mensagem inválido.' });
-        }
-
-        if (!texto && !anexos.length && !orcamento) return res.status(400).json({ error: 'Escreva uma mensagem ou anexe um arquivo.' });
-        const novaMensagem = await Mensagem.create({
-            remetente,
-            destinatario,
-            texto: texto || (anexos.length ? 'Arquivo(s) anexado(s).' : orcamento?.descricao || ''),
-            tipoMensagem,
-            anexos,
-            orcamento
-        });
-        return res.status(201).json({ success: true, id: novaMensagem._id });
-    } catch (erro) {
-        console.error('Erro ao salvar mensagem do chat:', erro);
-        return res.status(erro.statusCode || 500).json({ error: erro.statusCode ? erro.message : 'Erro ao salvar mensagem.' });
-    }
-});
-
-// Dispara o aviso por e-mail no clique em "Contatar Lojista", sem depender do envio da primeira mensagem.
-app.post('/api/pedidos/:id/contatar', verificarToken, async (req, res) => {
-    try {
-        const idCliente = String(req.user?.id || req.user?._id || '').trim().toLowerCase();
-        if (!mongoose.Types.ObjectId.isValid(idCliente)) {
-            return res.status(401).json({ error: 'Token inválido ou sem ID de cliente.' });
-        }
-        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
-            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
-        }
-
-        const pedido = await Pedido.findById(req.params.id).select('idCliente idLoja lojaDona idProduto nomeProduto').lean();
-        if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' });
-        if (String(pedido.idCliente || '').trim().toLowerCase() !== idCliente) {
-            return res.status(403).json({ error: 'Este pedido não pertence ao cliente autenticado.' });
-        }
-
-        const produto = pedido.idProduto && mongoose.Types.ObjectId.isValid(String(pedido.idProduto))
-            ? await Produto.findById(String(pedido.idProduto)).select('idLoja nomeLoja titulo').lean()
-            : null;
-        const idsPossiveis = [pedido.idLoja, pedido.lojaDona, produto?.idLoja]
-            .map((id) => String(id || '').trim())
-            .filter((id) => mongoose.Types.ObjectId.isValid(id));
-        let loja = idsPossiveis.length
-            ? await Usuario.findOne({ _id: { $in: idsPossiveis }, tipo: 'loja' }).select('nome email').lean()
-            : null;
-
-        if (!loja) {
-            const nomesPossiveis = [...new Set([pedido.lojaDona, produto?.nomeLoja]
-                .map((nome) => String(nome || '').trim()).filter(Boolean))];
-            for (const nome of nomesPossiveis) {
-                loja = await Usuario.findOne({ tipo: 'loja', nome })
-                    .collation({ locale: 'pt', strength: 1 })
-                    .select('nome email')
-                    .lean();
-                if (loja) break;
-            }
-        }
-        if (!loja?.email) return res.status(404).json({ error: 'Não foi possível localizar o e-mail do lojista deste pedido.' });
-
-        const numeroPedido = String(pedido._id).toUpperCase();
-        const nomeProduto = String(pedido.nomeProduto || produto?.titulo || 'produto').trim();
-        const textoEmail = `Olá! Um cliente acabou de solicitar contato no painel da Peça Bruta referente ao pedido #${numeroPedido} (Produto: ${nomeProduto}). Acesse suas mensagens na plataforma agora mesmo para garantir um atendimento rápido ao motorista!`;
-        const urlMensagens = 'https://pecabruta.com.br/mensagens.html';
-        const mailOptions = {
-            from: process.env.SMTP_FROM,
-            replyTo: process.env.SMTP_USER,
-            to: loja.email,
-            subject: 'Novo contato de cliente - Peça Bruta 💬',
-            text: `${textoEmail}\n\nAcesse: ${urlMensagens}`,
-            html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
-                <p>${escaparHTMLDeEmail(textoEmail)}</p>
-                <p><a href="${urlMensagens}" style="color: #d94b12;">Acessar mensagens</a></p>
-            </div>`
-        };
-
-        void transporter.sendMail(mailOptions)
-            .then((resultado) => console.log(`📩 Aviso de contato de pedido ${numeroPedido} aceito pelo SMTP para ${loja.email}.`, resultado.messageId))
-            .catch((erroEmail) => console.error(`Falha no aviso do pedido ${numeroPedido}:`, erroEmail.message, erroEmail.response || ''));
-
-        return res.status(202).json({ success: true, message: 'Aviso de contato iniciado.' });
-    } catch (erro) {
-        console.error('Erro ao iniciar contato com lojista:', erro.message);
-        return res.status(500).json({ error: 'Não foi possível iniciar o contato com o lojista.' });
-    }
-});
-
-// 2. PORTA DE LEITURA (Puxa a conversa entre duas pessoas)
-app.get('/api/mensagens/:usuario1/:usuario2', verificarToken, async (req, res) => {
-    try {
-        const usuario = await obterUsuarioChatAutenticado(req);
-        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para acessar mensagens.' });
-        const u1 = normalizarNomeChat(decodeURIComponent(req.params.usuario1));
-        const u2 = normalizarNomeChat(decodeURIComponent(req.params.usuario2));
-        const nomeAutenticado = normalizarNomeChat(usuario.nome);
-        if (![u1, u2].includes(nomeAutenticado)) return res.status(403).json({ error: 'Esta conversa não pertence à sua conta.' });
-        const outroParticipante = u1 === nomeAutenticado ? u2 : u1;
-
-        const historico = await Mensagem.find({
-            $or: [
-                { remetente: nomeAutenticado, destinatario: outroParticipante },
-                { remetente: outroParticipante, destinatario: nomeAutenticado }
-            ]
-        }).sort({ dataEnvio: 1 });
-        return res.status(200).json(historico);
-    } catch (erro) {
-        console.error('Erro ao buscar mensagens do chat:', erro);
-        return res.status(500).json({ error: 'Erro ao buscar as mensagens.' });
-    }
-});
-
-// 3. PORTA DA BARRA LATERAL (Puxa os contatos salvos)
-app.get('/api/lista-contatos/:usuario', verificarToken, async (req, res) => {
-    try {
-        const usuario = await obterUsuarioChatAutenticado(req);
-        if (!usuario) return res.status(401).json({ error: 'Sessão inválida para acessar contatos.' });
-        const u = normalizarNomeChat(decodeURIComponent(req.params.usuario));
-        const nomeAutenticado = normalizarNomeChat(usuario.nome);
-        if (u !== nomeAutenticado) return res.status(403).json({ error: 'A lista de contatos pertence a outra conta.' });
-        const historico = await Mensagem.find({
-            $or: [{ remetente: nomeAutenticado }, { destinatario: nomeAutenticado }]
-        });
-
-        const contatos = new Set();
-        historico.forEach(msg => {
-            if (msg.remetente !== nomeAutenticado) contatos.add(msg.remetente);
-            if (msg.destinatario !== nomeAutenticado) contatos.add(msg.destinatario);
-        });
-
-        return res.status(200).json(Array.from(contatos));
-    } catch (erro) {
-        console.error('Erro ao buscar contatos do chat:', erro);
-        return res.status(500).json({ error: 'Erro ao buscar contatos.' });
-    }
-});
-
-app.put('/api/mensagens/:id/orcamento-resposta', verificarToken, async (req, res) => {
-    try {
-        const usuario = await obterUsuarioChatAutenticado(req);
-        if (!usuario || String(usuario.tipo || '').toLowerCase() !== 'cliente') {
-            return res.status(403).json({ error: 'Somente o cliente destinatário pode responder ao orçamento.' });
-        }
-        if (!mongoose.Types.ObjectId.isValid(String(req.params.id || ''))) {
-            return res.status(400).json({ error: 'Identificador de orçamento inválido.' });
-        }
-        const acao = String(req.body?.acao || '').trim().toLowerCase();
-        if (!['aprovar', 'recusar'].includes(acao)) return res.status(400).json({ error: 'Resposta de orçamento inválida.' });
-
-        const mensagem = await Mensagem.findOneAndUpdate({
-            _id: req.params.id,
-            destinatario: normalizarNomeChat(usuario.nome),
-            tipoMensagem: 'orcamento',
-            'orcamento.status': 'enviado'
-        }, {
-            $set: {
-                'orcamento.status': acao === 'aprovar' ? 'aprovado' : 'recusado',
-                'orcamento.respostaPor': normalizarNomeChat(usuario.nome),
-                'orcamento.respostaData': new Date()
-            }
-        }, { returnDocument: 'after' });
-
-        if (!mensagem) return res.status(404).json({ error: 'Orçamento não encontrado, já respondido ou não destinado a esta conta.' });
-        return res.json({ success: true, mensagem });
-    } catch (erro) {
-        console.error('Erro ao atualizar resposta do orçamento:', erro);
-        return res.status(500).json({ error: 'Não foi possível atualizar a resposta do orçamento.' });
-    }
-});
-
 // GET /api/produtos/feed - Busca todos os produtos ativos para o Feed Principal
 app.get('/api/produtos/feed',  async (req, res) => {
     try {
@@ -2287,6 +1490,23 @@ app.get('/api/produtos/:id', async (req, res) => {
     res.json({
         produto: produtoEncontrado
     });
+});
+
+// Número público de WhatsApp da loja para contato direto, sem autenticação de comprador.
+app.get('/api/lojas/:id/whatsapp', async (req, res) => {
+    try {
+        const idLoja = String(req.params.id || '').trim();
+        const loja = mongoose.Types.ObjectId.isValid(idLoja)
+            ? await Usuario.findOne({ _id: idLoja, tipo: 'loja' }).select('telefone').lean()
+            : await Usuario.findOne({ nome: idLoja, tipo: 'loja' }).collation({ locale: 'pt', strength: 1 }).select('telefone').lean();
+        if (!loja) return res.status(404).json({ error: 'Loja não encontrada.' });
+        const whatsapp = normalizarWhatsAppBrasil(loja.telefone);
+        if (!/^55\d{10,11}$/.test(whatsapp)) return res.status(409).json({ error: 'A loja ainda não cadastrou um WhatsApp válido.' });
+        return res.json({ whatsapp });
+    } catch (erro) {
+        console.error('Erro ao buscar WhatsApp da loja:', erro);
+        return res.status(500).json({ error: 'Não foi possível carregar o WhatsApp da loja.' });
+    }
 });
 
 // 5. ROTA DE ADMIN (Preservada)
@@ -2652,12 +1872,12 @@ app.get('/api/meus-pedidos', verificarToken, async (req, res) => {
 });
 
 // Cria um único pedido multi-item para produtos de uma mesma loja e devolve o link WhatsApp.
-app.post('/api/pedidos/whatsapp', verificarToken, exigirPermissao(['cliente']), async (req, res) => {
+app.post('/api/pedidos/whatsapp', pedidoWhatsAppPublicoLimiter, async (req, res) => {
     try {
-        const idCliente = String(req.user?.id || req.user?._id || '').trim();
-        if (!mongoose.Types.ObjectId.isValid(idCliente)) {
-            return res.status(401).json({ error: 'Sessão do cliente inválida. Entre novamente.' });
-        }
+        const nomeCliente = String(req.body?.nomeCliente || '').trim().replace(/\s+/g, ' ');
+        const whatsappCliente = normalizarWhatsAppBrasil(req.body?.whatsappCliente);
+        if (nomeCliente.length < 2 || nomeCliente.length > 120) return res.status(400).json({ error: 'Informe seu nome para registrar o pedido.' });
+        if (!/^55\d{10,11}$/.test(whatsappCliente)) return res.status(400).json({ error: 'Informe um WhatsApp válido com DDD.' });
 
         const linhasRecebidas = Array.isArray(req.body?.itens) ? req.body.itens : [];
         if (!linhasRecebidas.length || linhasRecebidas.length > 30) {
@@ -2732,15 +1952,11 @@ app.post('/api/pedidos/whatsapp', verificarToken, exigirPermissao(['cliente']), 
         }
 
         const telefoneLoja = String(lojaPedido.telefone || '').replace(/\D/g, '');
-        let telefoneWhatsApp = telefoneLoja;
-        if (telefoneWhatsApp.startsWith('0')) telefoneWhatsApp = telefoneWhatsApp.replace(/^0+/, '');
-        if (!telefoneWhatsApp.startsWith('55')) telefoneWhatsApp = `55${telefoneWhatsApp}`;
+        const telefoneWhatsApp = normalizarWhatsAppBrasil(telefoneLoja);
         if (!/^55\d{10,11}$/.test(telefoneWhatsApp)) {
             return res.status(409).json({ error: 'A loja ainda não cadastrou um WhatsApp de vendas válido. Avise a loja para atualizar o perfil.' });
         }
 
-        const cliente = await Usuario.findById(idCliente).select('nome').lean();
-        if (!cliente) return res.status(404).json({ error: 'Cliente não encontrado.' });
         const primeiroItem = itensPedido[0];
         const pedido = new Pedido({
             tipoPedido: 'whatsapp',
@@ -2749,8 +1965,9 @@ app.post('/api/pedidos/whatsapp', verificarToken, exigirPermissao(['cliente']), 
             nomeProduto: itensPedido.map((item) => item.nomeProduto).join(' + '),
             idLoja: String(lojaPedido._id),
             lojaDona: String(lojaPedido.nome || ''),
-            idCliente: String(cliente._id),
-            nomeCliente: String(cliente.nome || req.user.nome || 'Cliente'),
+            idCliente: '',
+            nomeCliente,
+            whatsappCliente,
             valorTotal: Number(centavosParaDecimal(totalCentavos)),
             valorProduto: Number(centavosParaDecimal(totalCentavos)),
             valorFrete: 0,
@@ -2769,6 +1986,7 @@ app.post('/api/pedidos/whatsapp', verificarToken, exigirPermissao(['cliente']), 
         );
         const mensagemWhatsApp = [
             `Olá! Quero fazer o pedido #${pedido._id}.`,
+            `Cliente: ${nomeCliente} (${whatsappCliente})`,
             '',
             ...linhasMensagem,
             '',
@@ -2838,91 +2056,6 @@ app.put('/api/pedidos/:id/confirmacao-whatsapp', verificarToken, async (req, res
     } catch (erro) {
         console.error('Erro ao atualizar confirmação do pedido WhatsApp:', erro);
         return res.status(500).json({ error: 'Não foi possível atualizar o pedido.' });
-    }
-});
-
-// Carteira da loja: pedidos próprios, sem comissão da plataforma.
-app.get('/api/loja/carteira/hoje', verificarToken, exigirPermissao(['loja']), async (req, res) => {
-    try {
-        const loja = await buscarLojaDoToken(req.user);
-        if (!loja) return res.status(404).json({ error: 'Loja não encontrada.' });
-
-        const pedidosHoje = await Pedido.find({
-            $and: [
-                { $or: [{ idLoja: String(loja._id) }, { lojaDona: String(loja._id) }, { lojaDona: loja.nome }] },
-                { $or: [
-                    { tipoPedido: 'whatsapp', statusCompra: { $ne: 'Cancelado' } },
-                    { idPagamento: { $type: 'string', $ne: '' } }
-                ] }
-            ]
-        })
-            .select('_id tipoPedido statusCompra nomeProduto itensPedido quantidade valorTotal valorProduto valorFrete dataCompra statusEntrega recebidoPeloCliente statusRepasse idCliente nomeCliente')
-            .sort({ dataCompra: -1 })
-            .lean();
-
-        const idsClientes = [...new Set(pedidosHoje.map((pedido) => String(pedido.idCliente || '')))]
-            .filter((id) => mongoose.Types.ObjectId.isValid(id));
-        const clientes = idsClientes.length
-            ? await Usuario.find({ _id: { $in: idsClientes } }).select('nome').lean()
-            : [];
-        const nomesClientes = new Map(clientes.map((cliente) => [String(cliente._id), cliente.nome]));
-
-        const vendas = pedidosHoje.map((pedido) => {
-            let valorBrutoCentavos = null;
-            let valorProdutoCentavos = null;
-            let valorFreteCentavos = null;
-            let valorLiquidoEstimadoCentavos = null;
-            try {
-                valorBrutoCentavos = valorParaCentavos(String(pedido.valorTotal));
-                valorFreteCentavos = valorParaCentavos(String(pedido.valorFrete ?? '0'));
-                valorProdutoCentavos = pedido.valorProduto == null
-                    ? valorBrutoCentavos - valorFreteCentavos
-                    : valorParaCentavos(String(pedido.valorProduto));
-                valorLiquidoEstimadoCentavos = calcularRepassePedidoCentavos(pedido);
-            } catch (erroValor) {
-                console.warn(`Valor inválido no pedido ${pedido._id} ao montar a carteira diária.`);
-            }
-
-            return {
-                id: String(pedido._id),
-                produto: String(pedido.nomeProduto || 'Produto'),
-                itens: Array.isArray(pedido.itensPedido) ? pedido.itensPedido : [],
-                quantidade: Number(pedido.quantidade || 1),
-                nomeCliente: String(pedido.nomeCliente || nomesClientes.get(String(pedido.idCliente)) || 'Cliente'),
-                valorBrutoCentavos: valorBrutoCentavos?.toString() ?? null,
-                valorProdutoCentavos: valorProdutoCentavos?.toString() ?? null,
-                valorFreteCentavos: valorFreteCentavos?.toString() ?? null,
-                valorLiquidoEstimadoCentavos: valorLiquidoEstimadoCentavos?.toString() ?? null,
-                dataCompra: pedido.dataCompra,
-                statusEntrega: String(pedido.statusEntrega || 'Aguardando Envio'),
-                recebidoPeloCliente: pedido.recebidoPeloCliente === true,
-                tipoPedido: String(pedido.tipoPedido || ''),
-                statusCompra: String(pedido.statusCompra || '')
-            };
-        });
-
-        const totalBrutoCentavos = vendas.reduce((soma, venda) =>
-            soma + (venda.valorBrutoCentavos === null ? 0n : BigInt(venda.valorBrutoCentavos)), 0n);
-        const totalLiquidoEstimadoCentavos = vendas.reduce((soma, venda) =>
-            soma + (venda.valorLiquidoEstimadoCentavos === null ? 0n : BigInt(venda.valorLiquidoEstimadoCentavos)), 0n);
-        const totalElegivelCentavos = vendas.reduce((soma, venda) => {
-            const compraConfirmada = venda.tipoPedido === 'whatsapp'
-                ? venda.statusCompra === 'Compra Confirmada'
-                : venda.recebidoPeloCliente;
-            if (!compraConfirmada || venda.valorLiquidoEstimadoCentavos === null) return soma;
-            return soma + BigInt(venda.valorLiquidoEstimadoCentavos);
-        }, 0n);
-
-        return res.json({
-            data: 'todos os pedidos',
-            vendas,
-            totalBrutoCentavos: totalBrutoCentavos.toString(),
-            totalLiquidoEstimadoCentavos: totalLiquidoEstimadoCentavos.toString(),
-            totalElegivelCentavos: totalElegivelCentavos.toString()
-        });
-    } catch (erro) {
-        console.error('Erro ao carregar carteira da loja:', erro);
-        return res.status(500).json({ error: 'Não foi possível carregar as vendas da loja.' });
     }
 });
 

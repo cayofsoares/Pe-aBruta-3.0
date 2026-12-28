@@ -1,12 +1,6 @@
 const API_URL = 'https://pe-abruta-3-0.onrender.com/api';
 let totalGlobal = 0;
 
-function obterTokenSessao() {
-    let usuarioSalvo = {};
-    try { usuarioSalvo = JSON.parse(sessionStorage.getItem('usuario') || '{}'); } catch (erro) { usuarioSalvo = {}; }
-    return sessionStorage.getItem('token') || usuarioSalvo.token || usuarioSalvo.user?.token || '';
-}
-
 function escaparHTMLCarrinho(valor) {
     return String(valor ?? '').replace(/[&<>"']/g, (c) => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -44,16 +38,6 @@ function lerItensCarrinho() {
 }
 
 function carregarCarrinho() {
-    const avisoLogin = document.getElementById('aviso-login-carrinho');
-    const conteudoCarrinho = document.getElementById('conteudo-carrinho');
-    if (!obterTokenSessao()) {
-        avisoLogin.style.display = 'block';
-        conteudoCarrinho.style.display = 'none';
-        return;
-    }
-
-    avisoLogin.style.display = 'none';
-    conteudoCarrinho.style.display = 'block';
     const container = document.getElementById('cart-items');
     const totalElement = document.getElementById('cart-total');
     const itens = lerItensCarrinho();
@@ -112,8 +96,6 @@ function removerItem(index) {
 }
 
 async function finalizarCompra() {
-    const token = obterTokenSessao();
-    if (!token) return carregarCarrinho();
     const itens = lerItensCarrinho();
     if (!itens.length) {
         mostrarAvisoCarrinho('Adicione pelo menos um produto antes de fazer o pedido.', 'error');
@@ -124,12 +106,30 @@ async function finalizarCompra() {
         return;
     }
 
+    document.getElementById('modal-dados-comprador')?.showModal();
+    document.getElementById('nome-comprador')?.focus();
+}
+
+async function enviarPedidoCarrinho(evento) {
+    evento.preventDefault();
+    const itens = lerItensCarrinho();
+    const nomeCliente = document.getElementById('nome-comprador').value.trim();
+    const whatsappCliente = document.getElementById('whatsapp-comprador').value.trim();
+    if (nomeCliente.length < 2 || whatsappCliente.replace(/\D/g, '').length < 10) {
+        mostrarAvisoCarrinho('Informe seu nome e um WhatsApp válido com DDD.', 'error');
+        return;
+    }
+    if (!itens.length || new Set(itens.map(chaveLojaCarrinho)).size > 1) {
+        mostrarAvisoCarrinho('Revise o carrinho: todos os itens precisam pertencer à mesma loja.', 'error');
+        return;
+    }
+
     const itensPedido = itens.map((item) => ({
         produtoId: item._id || item.id,
         quantidade: Math.max(1, Number(item.quantidade) || 1),
         opcaoSelecionada: item.opcaoSelecionada || null
     }));
-    const botao = document.querySelector('.btn-checkout');
+    const botao = evento.currentTarget.querySelector('[type="submit"]');
     const textoOriginal = botao?.textContent || 'FAZER PEDIDO NO WHATSAPP';
     if (botao) {
         botao.disabled = true;
@@ -141,14 +141,15 @@ async function finalizarCompra() {
     try {
         const resposta = await fetch(`${API_URL}/pedidos/whatsapp`, {
             method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ itens: itensPedido })
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ itens: itensPedido, nomeCliente, whatsappCliente })
         });
         const dados = await resposta.json().catch(() => ({}));
         if (!resposta.ok) throw new Error(dados.error || 'Não foi possível registrar o pedido.');
 
         sessionStorage.setItem('carrinho', '[]');
         carregarCarrinho();
+        document.getElementById('modal-dados-comprador').close();
         if (abaWhatsApp) abaWhatsApp.location.href = dados.whatsappUrl;
         else window.location.href = dados.whatsappUrl;
     } catch (erro) {
@@ -162,4 +163,8 @@ async function finalizarCompra() {
     }
 }
 
-window.onload = carregarCarrinho;
+window.onload = () => {
+    carregarCarrinho();
+    document.getElementById('form-dados-comprador')?.addEventListener('submit', enviarPedidoCarrinho);
+    document.getElementById('cancelar-pedido')?.addEventListener('click', () => document.getElementById('modal-dados-comprador')?.close());
+};

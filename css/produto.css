@@ -153,7 +153,7 @@
             text-shadow: 0 0 15px rgba(255, 77, 0, 0.3);
         }
 
-        /* --- NOVOS ESTILOS: AVALIAÇÕES E CHAT --- */
+        /* --- NOVOS ESTILOS: AVALIAÇÕES E CONTATO --- */
         
         /* Seção de Informações da Loja Resumida */
         .store-info-box {
@@ -316,8 +316,8 @@
         .btn-submit-review:hover { background: #fff; color: #000}
         .btn-submit-review:disabled { opacity: 0.5; cursor: not-allowed; }
 
-        /* Botão Flutuante de Chat */
-        .btn-floating-chat {
+        /* Botão Flutuante de WhatsApp */
+        .btn-whatsapp-loja {
             position: fixed;
             bottom: 30px;
             right: 30px;
@@ -337,127 +337,12 @@
             z-index: 1000;
             transition: 0.3s;
         }
-        .btn-floating-chat:hover {
+        .btn-whatsapp-loja:hover {
             transform: scale(1.05) translateY(-5px);
             box-shadow: 0 15px 35px rgba(255, 77, 0, 0.6);
             background: #fff;
             color: #ff4d00;
         }
-
-        /* Modal de Chat */
-        .chat-modal-overlay {
-            display: none;
-            position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.8);
-            backdrop-filter: blur(5px);
-            z-index: 2000;
-            justify-content: center;
-            align-items: center;
-        }
-        .chat-modal-content {
-            background: #0d0d0d;
-            border: 1px solid #ff4d00;
-            width: 100%;
-            max-width: 450px;
-            height: 80vh;
-            max-height: 600px;
-            border-radius: 12px;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            box-shadow: 0 20px 50px rgba(0,0,0,0.8);
-        }
-        .chat-modal-header {
-            background: #111;
-            padding: 15px 20px;
-            border-bottom: 1px solid #222;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        .chat-modal-header h3 {
-            margin: 0;
-            font-family: 'Orbitron';
-            font-size: 16px;
-            color: #fff;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-        .chat-modal-header h3 i { color: #00cc66; font-size: 10px; } /* Online indicator */
-        .btn-close-chat {
-            background: transparent;
-            border: none;
-            color: #888;
-            font-size: 20px;
-            cursor: pointer;
-            transition: 0.3s;
-        }
-        .btn-close-chat:hover { color: #ff3333; }
-        
-        .chat-messages {
-            flex: 1;
-            padding: 20px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            background: #050505;
-        }
-        .chat-msg {
-            max-width: 80%;
-            padding: 12px 15px;
-            border-radius: 12px;
-            font-size: 13px;
-            line-height: 1.4;
-        }
-        .chat-msg.received {
-            background: #1a1a1a;
-            color: #eee;
-            align-self: flex-start;
-            border-bottom-left-radius: 2px;
-        }
-        .chat-msg.sent {
-            background: #ff4d00;
-            color: #fff;
-            align-self: flex-end;
-            border-bottom-right-radius: 2px;
-        }
-        
-        .chat-input-area {
-            padding: 15px;
-            background: #111;
-            border-top: 1px solid #222;
-            display: flex;
-            gap: 10px;
-        }
-        .chat-input-area input {
-            flex: 1;
-            background: #000;
-            border: 1px solid #333;
-            color: #fff;
-            padding: 12px 15px;
-            border-radius: 20px;
-            font-family: 'Inter';
-            font-size: 13px;
-            outline: none;
-        }
-        .chat-input-area input:focus { border-color: #ff4d00; }
-        .btn-send-msg {
-            background: #ff4d00;
-            color: #fff;
-            border: none;
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: 0.3s;
-        }
-        .btn-send-msg:hover { background: #fff; color: #ff4d00; }
 
         /* ========================================= */
         /* ESTILO DOS BOTÕES DE VARIAÇÃO (OPÇÕES)    */
@@ -634,25 +519,13 @@
   .review-user { align-items: flex-start; flex-direction: column; gap: 5px; }
   .add-review-box { padding: 13px; }
 
-  .btn-floating-chat {
+  .btn-whatsapp-loja {
     right: 14px;
     bottom: 14px;
     max-width: calc(100vw - 28px);
     padding: 12px 16px;
     font-size: 11px;
   }
-
-  .chat-modal-overlay { padding: 12px; }
-  .chat-modal-content {
-    width: 100%;
-    max-width: 520px;
-    height: min(78dvh, 620px);
-    max-height: calc(100dvh - 24px);
-  }
-  .chat-modal-header { padding: 13px 15px; }
-  .chat-messages { padding: 14px; gap: 10px; }
-  .chat-input-area { padding: 10px; gap: 8px; }
-  .chat-input-area input { min-width: 0; }
 }
 
 @media (max-width: 480px) {
@@ -678,8 +551,5 @@
   .reviews-header h3 { font-size: 14px; }
   .review-card { padding: 12px; }
   .review-text { overflow-wrap: anywhere; }
-  .chat-modal-content { height: 82dvh; }
-  .chat-modal-header h3 { min-width: 0; font-size: 14px; }
-  .chat-msg { max-width: 90%; overflow-wrap: anywhere; }
-  .btn-floating-chat { right: 10px; bottom: 10px; padding: 11px 13px; }
+  .btn-whatsapp-loja { right: 10px; bottom: 10px; padding: 11px 13px; }
 }

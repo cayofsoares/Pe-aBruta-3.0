@@ -28,8 +28,7 @@
                 🛒 <span id="cartCounter" class="cart-count" style="display: none;">0</span>
             </a>
             <div id="auth-section" style="display: flex; gap: 10px; align-items: center;">
-                <a href="login.html" id="btnEntrar" class="btn-auth btn-client">Entrar</a>
-                <a href="login-empresa.html" id="btnLoja" class="btn-auth btn-store">Sou Loja</a>
+                <a href="login-empresa.html" id="btnLoja" class="btn-auth btn-store">Sou Loja / Área do Lojista</a>
             </div>
         </div>
     </header>
@@ -41,8 +40,6 @@
         <nav class="nav-links">
             <a href="feed.html" style="color:#fff; background: rgba(255, 77, 0, 0.2);">🏠 Início / Feed</a>
             <a href="carrinho.html">🛒 Meu Carrinho</a>
-            <a href="pedidos.html">📦 Meus Pedidos</a>
-            <a href="mensagens.html">💬 Mensagens</a>
             <div id="areaExclusivaPJ" style="display: none;">
                 <hr style="border:0; border-top:1px solid #1a1a1a; margin: 15px 0;">
                 <a href="painel-lojista.html" style="color: #ff4d00;">📤 Postar Nova Peça</a>
@@ -60,25 +57,15 @@
         <!-- 🔴 DESTAQUE COM TOOLTIP NO LADO ESQUERDO 🔴 -->
         <!-- ======================================================== -->
         <!-- BANNER DE SOLICITAÇÃO DE PEÇAS NO FEED -->
-    <section id="iaPromo" class="ia-highlight-box" style="margin-top: 15px; margin-bottom: 30px; display: flex; align-items: center; justify-content: space-between;">
-    
-    <!-- Lado Esquerdo: Texto e Ícone de Informação -->
+    <section id="iaPromo" class="ia-highlight-box solicitacao-destaque-feed">
     <div class="ia-info">
-        <h4 style="display: flex; align-items: center; gap: 10px; margin: 0;">
-            NÃO ACHOU A PEÇA QUE PRECISA?
-            <span class="tooltip-icone" tabindex="0" data-tooltip="Crie uma solicitação agora mesmo! Nossas lojas parceiras vão procurar no estoque e enviar a melhor oferta para você.">
-                ⓘ
-            </span>
-        </h4>
+        <span class="solicitacao-kicker">PRECISA DE UMA PEÇA ESPECÍFICA?</span>
+        <h2>NÃO ACHOU A PEÇA QUE PRECISA?</h2>
+        <p>Conte o que você procura e onde está. As lojas parceiras serão avisadas e poderão falar com você pelo WhatsApp.</p>
     </div>
-    
-    <!-- Lado Direito: Os Botões Empilhados -->
-  <div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end;">
+    <div class="solicitacao-acoes-feed">
         <a href="pedidos-loja.html" id="btnLojistaPedidos" class="ia-btn" style="display: none; background: #111; border: 1px solid #ff4d00; color: #ff4d00; width: 100%; text-align: center;">
             VER REQUISIÇÕES 📋
-        </a>
-        <a href="carteira-lojista.html" id="btnLojistaCarteira" class="ia-btn" style="display: none; background: #111; border: 1px solid #36c98f; color: #8de7bd; width: 100%; text-align: center;">
-            MINHA CARTEIRA 💰
         </a>
         <a href="solicitacoes.html" class="ia-btn" style="width: 100%; text-align: center;">
             CRIAR SOLICITAÇÃO 🛠️
