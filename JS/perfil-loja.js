@@ -7,11 +7,13 @@ function apiFetch(url, options = {}) {
 }
         
 let logado = { nome: '' };
+let tokenSessaoPerfil = sessionStorage.getItem('token') || '';
 let lojaPerfilAtual = null;
 try {
     const userStr = sessionStorage.getItem('usuario');
     const parsed = userStr ? JSON.parse(userStr) : {};
     logado = parsed.user || parsed || logado;
+    tokenSessaoPerfil = tokenSessaoPerfil || parsed.token || parsed.user?.token || '';
 } catch (erro) {
     console.warn('Não foi possível ler a sessão local do perfil da loja.');
 }
@@ -94,10 +96,8 @@ function nomeDaLojaPerfil() {
 
 function abrirWhatsAppDaLoja() {
     const nomeLoja = nomeDaLojaPerfil();
-    const digitosTelefone = String(lojaPerfilAtual?.telefone || '').replace(/\D/g, '').replace(/^0+/, '');
-    const whatsapp = /^55\d{10,11}$/.test(digitosTelefone)
-        ? digitosTelefone
-        : /^\d{10,11}$/.test(digitosTelefone) ? `55${digitosTelefone}` : '';
+    let whatsapp = String(lojaPerfilAtual?.telefone || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (whatsapp && !whatsapp.startsWith('55')) whatsapp = `55${whatsapp}`;
     if (!nomeLoja || !/^55\d{10,11}$/.test(whatsapp)) {
         let aviso = document.getElementById('aviso-whatsapp-loja');
         if (!aviso) {

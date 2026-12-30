@@ -626,7 +626,7 @@ function apiFetch(url, options = {}) {
         }
 
         async function abrirWhatsAppVendedor() {
-            const idLoja = String(pecaAtual?.idLoja || pecaAtual?.lojistaId || pecaAtual?.nomeLoja || pecaAtual?.loja || '').trim();
+            const idLoja = String(pecaAtual?.idLoja || pecaAtual?.lojistaId || '').trim();
             if (!idLoja) return mostrarAvisoPedido('Não foi possível localizar o WhatsApp desta loja.', 'error');
             try {
                 const resposta = await apiFetch(`${API_URL}/lojas/${encodeURIComponent(idLoja)}/whatsapp`);

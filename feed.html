@@ -9,7 +9,7 @@
 </head>
 <body>
     <header class="navbar">
-        <button class="menu-btn" onclick="toggleSidebar()" style="background:none; border:none; cursor:pointer;">
+        <button class="menu-btn" id="menuLateralBtn" type="button" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false" style="background:none; border:none; cursor:pointer;">
             <span style="display:block; width:25px; height:2px; background:#fff; margin:5px 0;"></span>
             <span style="display:block; width:25px; height:2px; background:#fff; margin:5px 0;"></span>
             <span style="display:block; width:25px; height:2px; background:#fff; margin:5px 0;"></span>
@@ -18,9 +18,8 @@
             <div class="logo">PEÇA<span>BRUTA</span></div>
         </a>
         <div class="search-box">
-            <input type="text" id="searchInput" placeholder="Buscar por peça, marca ou loja..." 
-                   onkeydown="if(event.key === 'Enter') atualizarFiltros()">
-            <button onclick="atualizarFiltros()">🔍</button>
+            <input type="search" id="searchInput" placeholder="Buscar por peça, marca ou loja..." aria-label="Buscar produtos">
+            <button id="searchSubmitBtn" type="button" aria-label="Buscar produtos">🔍</button>
         </div>
         
         <div class="auth-buttons" id="authContainer">
@@ -48,7 +47,7 @@
         </nav>
     </aside>
 
-    <div class="overlay" id="overlay" onclick="toggleSidebar()"></div> 
+    <div class="overlay" id="overlay" aria-hidden="true"></div>
 
     <main>       
 
@@ -96,7 +95,7 @@
         <div id="feed-list" class="feed-wrapper">
         </div>
         
-        <h3 id="tituloVitrine" class="vitrine-title" style="padding: 30px 20px 10px;">VITRINE DE PARCEIROS</h3>
+        <h3 id="tituloParceiros" class="vitrine-title" style="padding: 30px 20px 10px;">VITRINE DE PARCEIROS</h3>
         <section class="partners-section" id="listaParceirosDestaque"></section>
         
     </main>

@@ -12,26 +12,30 @@ let promptInstalacaoPendente = null;
     window.irParaSistema = irParaSistema;
 
     function estaInstalado() {
-        return window.matchMedia('(display-mode: standalone)').matches
+        return Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches)
             || window.navigator.standalone === true;
     }
 
     function esconderBotao() {
+        if (!botaoInstalar) return;
         botaoInstalar.style.display = 'none';
         botaoInstalar.setAttribute('aria-hidden', 'true');
     }
 
     function mostrarBotao() {
+        if (!botaoInstalar) return;
         botaoInstalar.style.display = 'inline-flex';
         botaoInstalar.removeAttribute('aria-hidden');
     }
 
     function mostrarInstrucoes(texto) {
-        textoInstrucoes.textContent = texto;
-        if (typeof dialogoInstrucoes.showModal === 'function') {
+        if (textoInstrucoes) textoInstrucoes.textContent = texto;
+        if (dialogoInstrucoes && typeof dialogoInstrucoes.showModal === 'function') {
             dialogoInstrucoes.showModal();
+        } else if (textoInstrucoes) {
+            textoInstrucoes.textContent = `${texto} (Feche esta janela para continuar.)`;
         } else {
-            window.alert(texto);
+            console.info(texto);
         }
     }
 
@@ -86,9 +90,9 @@ let promptInstalacaoPendente = null;
     }
 
     if (botaoFecharInstrucoes && dialogoInstrucoes) {
-        botaoFecharInstrucoes.addEventListener('click', () => dialogoInstrucoes.close());
+        botaoFecharInstrucoes.addEventListener('click', () => dialogoInstrucoes.close?.());
         dialogoInstrucoes.addEventListener('click', (evento) => {
-            if (evento.target === dialogoInstrucoes) dialogoInstrucoes.close();
+            if (evento.target === dialogoInstrucoes) dialogoInstrucoes.close?.();
         });
     }
 

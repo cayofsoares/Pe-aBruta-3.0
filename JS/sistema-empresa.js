@@ -224,12 +224,6 @@ function formatarValorLoja(valor) {
     return (Number.isFinite(numero) ? numero : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function normalizarWhatsAppPedido(valor) {
-    let numero = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
-    if (numero && !numero.startsWith('55')) numero = `55${numero}`;
-    return /^55\d{10,11}$/.test(numero) ? numero : '';
-}
-
 function renderizarPedidosWhatsAppLoja(pedidos) {
     const lista = document.getElementById('listaPedidosLoja');
     if (!lista) return;
@@ -246,7 +240,6 @@ function renderizarPedidosWhatsAppLoja(pedidos) {
             ? pedido.itensPedido.map((item) => `<li>${escaparHTML(item.nomeProduto || 'Produto')}${item.opcaoSelecionada ? ` (${escaparHTML(item.opcaoSelecionada)})` : ''} — ${Number(item.quantidade || 1)} un. — ${escaparHTML(formatarValorLoja(item.subtotal))}</li>`).join('')
             : `<li>${escaparHTML(pedido.nomeProduto || 'Produto')} — ${Number(pedido.quantidade || 1)} un.</li>`;
         const data = pedido.dataCompra ? new Date(pedido.dataCompra).toLocaleString('pt-BR') : 'Data não informada';
-        const whatsappCliente = normalizarWhatsAppPedido(pedido.whatsappCliente);
         const acoes = status === 'Iniciado no WhatsApp'
             ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
                 <button type="button" class="acao-pedido-whatsapp" data-id="${escaparHTML(idCompleto)}" data-acao="confirmar" style="padding:10px 14px;border:0;border-radius:6px;background:#168b55;color:#fff;font-weight:800;cursor:pointer;">Confirmar venda</button>
@@ -258,9 +251,7 @@ function renderizarPedidosWhatsAppLoja(pedidos) {
             <header style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid #292929;padding-bottom:10px;">
                 <strong style="color:#ff7a42;">PEDIDO #${idCurto}</strong><span style="color:#aaa;font-size:13px;">${escaparHTML(data)}</span>
             </header>
-            <p style="margin:12px 0 6px;"><strong>Cliente:</strong> ${escaparHTML(pedido.nomeCliente || '')}</p>
-            <p style="margin:6px 0;color:#aaa;"><strong>WhatsApp:</strong> ${escaparHTML(pedido.whatsappCliente || '')}</p>
-            ${whatsappCliente ? `<a href="https://wa.me/${escaparHTML(whatsappCliente)}?text=${encodeURIComponent(`Olá ${pedido.nomeCliente || ''}! Estou entrando em contato pela Peça Bruta sobre seu pedido #${idCompleto}.`)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:4px;color:#58d98a;font-weight:800;">Abrir conversa no WhatsApp</a>` : ''}
+            <p style="margin:12px 0 6px;"><strong>Cliente:</strong> ${escaparHTML(pedido.nomeCliente || 'Cliente')}</p>
             <ul style="margin:8px 0;padding-left:22px;line-height:1.7;">${linhas}</ul>
             <strong>Total dos produtos: ${escaparHTML(formatarValorLoja(pedido.valorTotal))}</strong>
             <p style="margin:8px 0 0;color:#aaa;font-size:13px;">Status: ${escaparHTML(status)}</p>
@@ -314,7 +305,7 @@ async function tratarAcaoPedidoWhatsAppLoja(evento) {
         });
         const dados = await resposta.json().catch(() => ({}));
         if (!resposta.ok) throw new Error(dados.error || 'Não foi possível atualizar o pedido.');
-        showToast(botao.dataset.acao === 'confirmar' ? 'Venda confirmada e registrada no painel de pedidos.' : 'Pedido cancelado.', 'success');
+        showToast(botao.dataset.acao === 'confirmar' ? 'Venda confirmada. O pedido foi atualizado.' : 'Pedido cancelado.', 'success');
         await carregarPedidosWhatsAppLoja();
     } catch (erro) {
         showToast(erro.message || 'Falha ao atualizar o pedido.', 'error');

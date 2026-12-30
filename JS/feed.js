@@ -1,537 +1,265 @@
 const API_URL = 'https://pe-abruta-3-0.onrender.com/api';
+let produtosDoBanco = [];
+let temporizadorBuscaFeed = null;
+
+function escaparHTMLFeed(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, (caractere) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[caractere]);
+}
+
 function apiFetch(url, options = {}) {
-    const headers = {
-        ...(options.headers || {}),
-    };
-    return fetch(url, { ...options, headers });
-}
-// Nova variável global para segurar os dados vindos da API
-let produtosDoBanco = [];
-
-const selectCategoria = document.getElementById('filterCategory');
-const selectOrdem = document.getElementById('filterOrder');
-
-// 1. GATILHO UNIVERSAL: Uma única função acionada ao mudar qualquer select
-function atualizarFiltros() {
-    const categoria = selectCategoria.value;
-    const ordem = selectOrdem.value;
-    const busca = document.getElementById('searchInput').value; 
-    
-    carregarProdutos(categoria, ordem, busca);
+    return fetch(url, { ...options, headers: { ...(options.headers || {}) } });
 }
 
-// "Escuta" os campos (Basta estes dois!)
-selectCategoria.addEventListener('change', atualizarFiltros);
-selectOrdem.addEventListener('change', atualizarFiltros);
-
-// Garante que a função vai rodar automaticamente assim que a página abrir
-document.addEventListener('DOMContentLoaded', () => {
-    carregarCategoriasNoSelect();
-    atualizarFiltros();
-});
-
-// Função para buscar e preencher as categorias
-async function carregarCategoriasNoSelect() {
-    const selectCategoria = document.getElementById('filterCategory');
-    try {
-        const response = await apiFetch(`${API_URL}/categorias`);
-        const data = await response.json();
-        if (response.ok && data.success) {
-            selectCategoria.innerHTML = '<option value="" selected>Todos...</option>';
-            data.categorias.forEach(cat => {
-                const option = document.createElement('option');
-                option.value = cat.nome;
-                option.textContent = cat.nome;
-                selectCategoria.appendChild(option);
-            });
-            // 🔴 LIMPEZA FEITA: Removemos gatilhos repetidos que ficavam aqui e causavam conflito.
-        } 
-        else {
-            selectCategoria.innerHTML = '<option value="" disabled>Erro ao carregar categorias</option>';
-        }
-    } 
-    catch (erro) {
-        console.error('Falha ao buscar categorias:', erro);
-        selectCategoria.innerHTML = '<option value="" disabled>Servidor indisponível</option>';
-    }
+function parsePreco(preco) {
+    if (preco && typeof preco === 'object' && preco.$numberDecimal) preco = preco.$numberDecimal;
+    const texto = String(preco ?? '').trim();
+    if (!texto) return 0;
+    const numero = texto.includes(',')
+        ? Number(texto.replace(/\./g, '').replace(',', '.'))
+        : Number(texto);
+    return Number.isFinite(numero) ? numero : 0;
 }
 
 function atualizarContadorCarrinho() {
-    const carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
     const contador = document.getElementById('cartCounter');
-    if (carrinho.length > 0) {
-        contador.innerText = carrinho.length;
-        contador.style.display = 'flex';
-    } else {
-        contador.style.display = 'none';
+    if (!contador) return;
+    let itens = [];
+    try {
+        const dados = JSON.parse(sessionStorage.getItem('carrinho') || '[]');
+        itens = Array.isArray(dados) ? dados : [];
+    } catch (erro) {
+        itens = [];
     }
+    const quantidade = itens.reduce((soma, item) => soma + Math.max(1, Number(item?.quantidade) || 1), 0);
+    contador.textContent = String(quantidade);
+    contador.style.display = quantidade ? 'flex' : 'none';
 }
 
-function logout() {
-    sessionStorage.removeItem('usuarioLogado');
-    sessionStorage.removeItem('tipoUsuario');
-    sessionStorage.removeItem('token');
-    window.location.reload();
+function atualizarFiltros() {
+    const categoria = document.getElementById('filterCategory')?.value || '';
+    const ordem = document.getElementById('filterOrder')?.value || 'padrao';
+    const busca = document.getElementById('searchInput')?.value || '';
+    void buscarProdutosDoServidor(categoria, ordem, busca);
 }
 
-function irParaPerfilLoja(nomeLoja) {
-    sessionStorage.setItem('loja_ativa_perfil', nomeLoja);
-    window.location.href = `perfil-loja.html?nome=${encodeURIComponent(nomeLoja)}`;
-}
+window.atualizarFiltros = atualizarFiltros;
 
-function parsePreco(precoStr) {
-    if (!precoStr) return 0;
-    return parseFloat(precoStr.toString().replace("R$", "").replace(/\./g, "").replace(",", ".").trim());
+async function carregarCategoriasNoSelect() {
+    const select = document.getElementById('filterCategory');
+    if (!select) return;
+    select.innerHTML = '<option value="">Carregando categorias…</option>';
+    try {
+        const resposta = await apiFetch(`${API_URL}/categorias`);
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok || !Array.isArray(dados.categorias)) {
+            throw new Error(dados.error || `Falha ao carregar categorias (HTTP ${resposta.status}).`);
+        }
+        const opcoes = dados.categorias
+            .filter((categoria) => categoria?.nome)
+            .map((categoria) => new Option(categoria.nome, categoria.nome));
+        select.replaceChildren(new Option('Todas as categorias', ''), ...opcoes);
+    } catch (erro) {
+        select.replaceChildren(new Option('Categorias indisponíveis', ''));
+        console.warn('Não foi possível carregar as categorias da API:', erro.message);
+    }
 }
 
 async function carregarParceiros() {
     const container = document.getElementById('listaParceirosDestaque');
+    const titulo = document.getElementById('tituloParceiros');
+    if (!container) return;
     try {
-        const response = await apiFetch(`${API_URL}/parceiros`, {
-            method: 'GET'
-        });
-
-        if(response.ok) {
-            const data = await response.json();
-            const lojas = data.lojas || [];
-            
-            if(lojas.length === 0) {
-                container.style.display = 'none';
-                return;
-            }
-            
-            container.innerHTML = lojas.map(loja => {
-                const inicial = loja.nome.charAt(0).toUpperCase();
-                return `
-                    <div class="partner-item" onclick="irParaPerfilLoja('${loja.nome}')">
-                        <div class="partner-circle">
-                            ${loja.fotoPerfil 
-                                ? `<img src="${loja.fotoPerfil}" alt="${loja.nome}">` 
-                                : `<span class="partner-initial">${inicial}</span>`
-                            }
-                        </div>
-                        <span class="partner-name">${loja.nome}</span>
-                    </div>
-                `;
-            }).join('');
-        } else {
-            container.style.display = 'none';
+        const resposta = await apiFetch(`${API_URL}/parceiros`);
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok || !Array.isArray(dados.lojas)) {
+            throw new Error(dados.error || `Falha ao carregar lojas (HTTP ${resposta.status}).`);
         }
-    } catch (err) {
-        console.error("Erro de conexão ao carregar parceiros:", err);
-        container.style.display = 'none';
-    }
-}
-
-function carregarProdutos(categoria = '', ordem = '', busca = '') {
-    buscarProdutosDoServidor(categoria, ordem, busca);
-}
-
-async function buscarProdutosDoServidor(categoria = '', ordem = '', busca = '') {
-    document.getElementById('feed-list').innerHTML = '<h3 class="looding">Carregando produtos...</h3>';
-    try {
-        const params = new URLSearchParams();
-        
-        // Se escolheu categoria, anexa na URL
-        if (categoria && categoria !== 'Todos...') {
-            params.append('categoria', categoria);
+        const lojas = dados.lojas.filter((loja) => loja?.nome);
+        if (!lojas.length) {
+            container.replaceChildren();
+            container.hidden = true;
+            if (titulo) titulo.hidden = true;
+            return;
         }
-        // Anexa ordem
-        if (ordem) params.append('ordem', ordem);
-        
-        // Se digitou algo na busca, anexa na URL
-        if (busca && busca.trim() !== '') {
-            params.append('busca', busca);
-        }
-        
-        const url = `${API_URL}/produtos/feed?${params.toString()}`;
-        const response = await apiFetch(url);
-        const data = await response.json();
-          
-        if (response.ok && data.success) {
-            produtosDoBanco = data.pecas || []; 
-            renderizarFeed(); 
-        } else {
-            console.error("A API retornou um erro. Status:", response.status);
-            produtosDoBanco = [];
-            renderizarFeed(); 
-        }
-
-    } catch (erro) {
-        console.error("Servidor offline ou erro de conexão:", erro);
-        produtosDoBanco = [];
-        renderizarFeed(); 
-    }
-}
-
-function renderizarFeed() {
-    const termo = document.getElementById('searchInput').value.toLowerCase();
-    const ordem = document.getElementById('filterOrder').value;
-    const container = document.getElementById('feed-list');
-    
-    const titulo = document.getElementById('tituloVitrine');
-    const parceiros = document.getElementById('listaParceirosDestaque');
-    
-    // Esconde o banner de parceiros caso haja uma pesquisa
-    if (termo.trim() !== "") {
-        titulo.style.display = 'none';
-        parceiros.style.display = 'none';
-    } else {
-        titulo.style.display = 'block';
-        parceiros.style.display = 'flex';
-    }
-
-    // 🔴 LIMPEZA FEITA: Como o Backend já envia as peças perfeitamente filtradas, 
-    // nós não precisamos filtrar no JavaScript. Apenas aplicamos a ordem de preço!
-    let filtradas = [...produtosDoBanco];
-
-    if (ordem === "menor") {
-        filtradas.sort((a, b) => parsePreco(a.preco) - parsePreco(b.preco));
-    } else if (ordem === "maior") {
-        filtradas.sort((a, b) => parsePreco(b.preco) - parsePreco(a.preco));
-    }
-
-    if (filtradas.length === 0) {
-        container.innerHTML = `
-            <div class="no-results">
-                <h2>NENHUMA PEÇA ENCONTRADA</h2>
-                <p>Não encontramos resultados para "${termo.toUpperCase()}". Verifique a ortografia ou tente termos mais genéricos.</p>
-            </div>
-        `;
-    } 
-    else {                       
-        container.innerHTML = filtradas.map((peca, index) => {
-
-            const imgUrl = (peca.imagens && peca.imagens.length > 0) ? peca.imagens[0] : (peca.midia);
-            const lojaNome = peca.loja || peca.nomeLoja || 'Peça Bruta';
-
-            let valorBruto = peca.preco && peca.preco.$numberDecimal ? peca.preco.$numberDecimal : peca.preco;
-            let precoNumerico = parseFloat(valorBruto);
-            let precoFormatado = isNaN(precoNumerico) ? "0,00" : precoNumerico.toFixed(2).replace('.', ',');
-
-            return `
-            <article class="post" onclick="window.location.href='produto.html?id=${peca._id}'">
-                <div class="post-media"><img src="${imgUrl}"></div>
-                <div class="post-body">
-                    <h2 style="font-size: 13px; font-weight:600; color:#eee;">${peca.titulo.toUpperCase()}</h2>
-                    <div class="price-text">R$ ${precoFormatado}</div>
-                    <div class="store-name store-link" onclick="event.stopPropagation(); irParaPerfilLoja('${lojaNome}')">
-                        ${lojaNome}
-                    </div>
-                </div>
-            </article>`;
+        container.hidden = false;
+        if (titulo) titulo.hidden = false;
+        container.innerHTML = lojas.map((loja) => {
+            const nome = escaparHTMLFeed(loja.nome);
+            const foto = String(loja.fotoPerfil || '').trim();
+            const imagem = foto
+                ? `<img src="${escaparHTMLFeed(foto)}" alt="Logo de ${nome}" loading="lazy">`
+                : `<span class="partner-initial" aria-hidden="true">${escaparHTMLFeed(loja.nome.trim().charAt(0).toUpperCase())}</span>`;
+            return `<button type="button" class="partner-item" data-loja-nome="${nome}" aria-label="Ver perfil de ${nome}">
+                <span class="partner-circle">${imagem}</span>
+                <span class="partner-name">${nome}</span>
+            </button>`;
         }).join('');
+    } catch (erro) {
+        container.replaceChildren();
+        container.hidden = true;
+        if (titulo) titulo.hidden = true;
+        console.warn('Não foi possível carregar as lojas parceiras:', erro.message);
     }
 }
 
-function logout() {
-    sessionStorage.removeItem('usuario');
-    sessionStorage.removeItem('usuarioLogado');
-    sessionStorage.removeItem('clienteLogado');
-    sessionStorage.removeItem('cliente');
-    sessionStorage.removeItem('usuarioNome');
-    sessionStorage.removeItem('nomeCliente');
-    sessionStorage.removeItem('tipoUsuario');
-    window.location.reload();
-}
+async function buscarProdutosDoServidor(categoria = '', ordem = 'padrao', busca = '') {
+    const container = document.getElementById('feed-list');
+    if (!container) return;
+    container.innerHTML = '<p class="looding" role="status">Carregando produtos…</p>';
 
-function toggleSidebar() {
-    const sidebar = document.getElementById('sidebar');
-    const overlay = document.getElementById('overlay'); 
+    const parametros = new URLSearchParams();
+    if (categoria) parametros.set('categoria', categoria);
+    if (ordem) parametros.set('ordem', ordem);
+    if (busca.trim()) parametros.set('busca', busca.trim());
 
-    if (sidebar) {
-        sidebar.classList.toggle('active');
-    }
-
-    if (overlay) {
-        overlay.classList.toggle('active');
-    }
-}
-
-// Estado global da vitrine; o painel do lojista é o único login exibido.
-let produtosDoBanco = [];
-
-const selectCategoria = document.getElementById('filterCategory');
-const selectOrdem = document.getElementById('filterOrder');
-
-// 1. GATILHO UNIVERSAL: Uma única função acionada ao mudar qualquer select
-function atualizarFiltros() {
-    const categoria = selectCategoria.value;
-    const ordem = selectOrdem.value;
-    const busca = document.getElementById('searchInput').value; 
-    
-    carregarProdutos(categoria, ordem, busca);
-}
-
-// "Escuta" os campos (Basta estes dois!)
-selectCategoria.addEventListener('change', atualizarFiltros);
-selectOrdem.addEventListener('change', atualizarFiltros);
-
-// Garante que a função vai rodar automaticamente assim que a página abrir
-document.addEventListener('DOMContentLoaded', () => {
-    carregarCategoriasNoSelect();
-    atualizarFiltros();
-});
-
-// Função para buscar e preencher as categorias
-async function carregarCategoriasNoSelect() {
-    const selectCategoria = document.getElementById('filterCategory');
     try {
-        const response = await apiFetch(`${API_URL}/categorias`);
-        const data = await response.json();
-        if (response.ok && data.success) {
-            selectCategoria.innerHTML = '<option value="" selected>Todos...</option>';
-            data.categorias.forEach(cat => {
-                const option = document.createElement('option');
-                option.value = cat.nome;
-                option.textContent = cat.nome;
-                selectCategoria.appendChild(option);
-            });
-            // 🔴 LIMPEZA FEITA: Removemos gatilhos repetidos que ficavam aqui e causavam conflito.
-        } 
-        else {
-            selectCategoria.innerHTML = '<option value="" disabled>Erro ao carregar categorias</option>';
+        const resposta = await apiFetch(`${API_URL}/produtos/feed?${parametros.toString()}`);
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok || !dados.success || !Array.isArray(dados.pecas)) {
+            throw new Error(dados.error || `Falha ao carregar produtos (HTTP ${resposta.status}).`);
         }
-    } 
-    catch (erro) {
-        console.error('Falha ao buscar categorias:', erro);
-        selectCategoria.innerHTML = '<option value="" disabled>Servidor indisponível</option>';
+        produtosDoBanco = dados.pecas;
+        renderizarFeed();
+    } catch (erro) {
+        produtosDoBanco = [];
+        renderizarFeed(erro.message || 'Não foi possível conectar à vitrine.');
+        console.warn('Falha ao buscar produtos da API:', erro.message);
     }
 }
 
-function atualizarContadorCarrinho() {
-    const carrinho = JSON.parse(sessionStorage.getItem('carrinho')) || [];
-    const contador = document.getElementById('cartCounter');
-    if (carrinho.length > 0) {
-        contador.innerText = carrinho.length;
-        contador.style.display = 'flex';
-    } else {
-        contador.style.display = 'none';
-    }
-}
+function renderizarFeed(mensagemErro = '') {
+    const container = document.getElementById('feed-list');
+    if (!container) return;
+    const campoBusca = document.getElementById('searchInput');
+    const termo = String(campoBusca?.value || '').trim();
+    const parceiros = document.getElementById('listaParceirosDestaque');
+    const tituloParceiros = document.getElementById('tituloParceiros');
+    const mostrarParceiros = !termo && !mensagemErro;
+    if (parceiros) parceiros.hidden = !mostrarParceiros;
+    if (tituloParceiros) tituloParceiros.hidden = !mostrarParceiros || parceiros?.childElementCount === 0;
 
-function logout() {
-    sessionStorage.removeItem('usuarioLogado');
-    sessionStorage.removeItem('tipoUsuario');
-    sessionStorage.removeItem('token');
-    window.location.reload();
+    if (mensagemErro) {
+        container.innerHTML = `<div class="no-results"><h2>Vitrine indisponível</h2><p>${escaparHTMLFeed(mensagemErro)}</p></div>`;
+        return;
+    }
+    if (!produtosDoBanco.length) {
+        const buscaSegura = escaparHTMLFeed(termo.toLocaleUpperCase('pt-BR'));
+        container.innerHTML = `<div class="no-results"><h2>NENHUMA PEÇA ENCONTRADA</h2><p>${termo ? `Não encontramos resultados para “${buscaSegura}”.` : 'Ainda não há produtos disponíveis na vitrine.'} Tente outra busca ou envie uma solicitação às lojas.</p></div>`;
+        return;
+    }
+
+    container.innerHTML = produtosDoBanco.map((produto) => {
+        const id = String(produto?._id || produto?.id || '');
+        const titulo = String(produto?.titulo || produto?.nome || 'Peça sem título');
+        const loja = String(produto?.loja || produto?.nomeLoja || 'Peça Bruta');
+        const imagem = String(produto?.imagens?.[0] || produto?.midia || '');
+        const precoFormatado = parsePreco(produto?.preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        return `<article class="post" data-produto-id="${escaparHTMLFeed(id)}" tabindex="0" role="link" aria-label="Ver ${escaparHTMLFeed(titulo)}">
+            <div class="post-media">${imagem ? `<img src="${escaparHTMLFeed(imagem)}" alt="${escaparHTMLFeed(titulo)}" loading="lazy">` : '<span class="sem-imagem-produto">Foto não disponível</span>'}</div>
+            <div class="post-body">
+                <h2>${escaparHTMLFeed(titulo)}</h2>
+                <div class="price-text">${precoFormatado}</div>
+                <button type="button" class="store-name store-link" data-loja-nome="${escaparHTMLFeed(loja)}">${escaparHTMLFeed(loja)}</button>
+            </div>
+        </article>`;
+    }).join('');
 }
 
 function irParaPerfilLoja(nomeLoja) {
-    sessionStorage.setItem('loja_ativa_perfil', nomeLoja);
-    window.location.href = `perfil-loja.html?nome=${encodeURIComponent(nomeLoja)}`;
+    const nome = String(nomeLoja || '').trim();
+    if (!nome) return;
+    try { sessionStorage.setItem('loja_ativa_perfil', nome); } catch (erro) { /* Navegação continua sem cache. */ }
+    window.location.href = `perfil-loja.html?nome=${encodeURIComponent(nome)}`;
 }
 
-function parsePreco(precoStr) {
-    if (!precoStr) return 0;
-    return parseFloat(precoStr.toString().replace("R$", "").replace(/\./g, "").replace(",", ".").trim());
-}
-
-async function carregarParceiros() {
-    const container = document.getElementById('listaParceirosDestaque');
-    try {
-        const response = await apiFetch(`${API_URL}/parceiros`, {
-            method: 'GET'
-        });
-
-        if(response.ok) {
-            const data = await response.json();
-            const lojas = data.lojas || [];
-            
-            if(lojas.length === 0) {
-                container.style.display = 'none';
-                return;
-            }
-            
-            container.innerHTML = lojas.map(loja => {
-                const inicial = loja.nome.charAt(0).toUpperCase();
-                return `
-                    <div class="partner-item" onclick="irParaPerfilLoja('${loja.nome}')">
-                        <div class="partner-circle">
-                            ${loja.fotoPerfil 
-                                ? `<img src="${loja.fotoPerfil}" alt="${loja.nome}">` 
-                                : `<span class="partner-initial">${inicial}</span>`
-                            }
-                        </div>
-                        <span class="partner-name">${loja.nome}</span>
-                    </div>
-                `;
-            }).join('');
-        } else {
-            container.style.display = 'none';
-        }
-    } catch (err) {
-        console.error("Erro de conexão ao carregar parceiros:", err);
-        container.style.display = 'none';
+function toggleSidebar(forcarFechado = false) {
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('overlay');
+    const botaoMenu = document.getElementById('menuLateralBtn');
+    if (!sidebar) return;
+    const abrir = forcarFechado ? false : !sidebar.classList.contains('active');
+    sidebar.classList.toggle('active', abrir);
+    if (overlay) {
+        overlay.classList.toggle('active', abrir);
+        overlay.setAttribute('aria-hidden', String(!abrir));
     }
+    if (botaoMenu) botaoMenu.setAttribute('aria-expanded', String(abrir));
 }
 
-function carregarProdutos(categoria = '', ordem = '', busca = '') {
-    buscarProdutosDoServidor(categoria, ordem, busca);
-}
-
-async function buscarProdutosDoServidor(categoria = '', ordem = '', busca = '') {
-    document.getElementById('feed-list').innerHTML = '<h3 class="looding">Carregando produtos...</h3>';
-    try {
-        const params = new URLSearchParams();
-        
-        // Se escolheu categoria, anexa na URL
-        if (categoria && categoria !== 'Todos...') {
-            params.append('categoria', categoria);
-        }
-        // Anexa ordem
-        if (ordem) params.append('ordem', ordem);
-        
-        // Se digitou algo na busca, anexa na URL
-        if (busca && busca.trim() !== '') {
-            params.append('busca', busca);
-        }
-        
-        const url = `${API_URL}/produtos/feed?${params.toString()}`;
-        const response = await apiFetch(url);
-        const data = await response.json();
-          
-        if (response.ok && data.success) {
-            produtosDoBanco = data.pecas || []; 
-            renderizarFeed(); 
-        } else {
-            console.error("A API retornou um erro. Status:", response.status);
-            produtosDoBanco = [];
-            renderizarFeed(); 
-        }
-
-    } catch (erro) {
-        console.error("Servidor offline ou erro de conexão:", erro);
-        produtosDoBanco = [];
-        renderizarFeed(); 
-    }
-}
-
-function renderizarFeed() {
-    const termo = document.getElementById('searchInput').value.toLowerCase();
-    const ordem = document.getElementById('filterOrder').value;
-    const container = document.getElementById('feed-list');
-    
-    const titulo = document.getElementById('tituloVitrine');
-    const parceiros = document.getElementById('listaParceirosDestaque');
-    
-    // Esconde o banner de parceiros caso haja uma pesquisa
-    if (termo.trim() !== "") {
-        titulo.style.display = 'none';
-        parceiros.style.display = 'none';
-    } else {
-        titulo.style.display = 'block';
-        parceiros.style.display = 'flex';
-    }
-
-    // 🔴 LIMPEZA FEITA: Como o Backend já envia as peças perfeitamente filtradas, 
-    // nós não precisamos filtrar no JavaScript. Apenas aplicamos a ordem de preço!
-    let filtradas = [...produtosDoBanco];
-
-    if (ordem === "menor") {
-        filtradas.sort((a, b) => parsePreco(a.preco) - parsePreco(b.preco));
-    } else if (ordem === "maior") {
-        filtradas.sort((a, b) => parsePreco(b.preco) - parsePreco(a.preco));
-    }
-
-    if (filtradas.length === 0) {
-        container.innerHTML = `
-            <div class="no-results">
-                <h2>NENHUMA PEÇA ENCONTRADA</h2>
-                <p>Não encontramos resultados para "${termo.toUpperCase()}". Verifique a ortografia ou tente termos mais genéricos.</p>
-            </div>
-        `;
-    } 
-    else {                       
-        container.innerHTML = filtradas.map((peca, index) => {
-
-            const imgUrl = (peca.imagens && peca.imagens.length > 0) ? peca.imagens[0] : (peca.midia);
-            const lojaNome = peca.loja || peca.nomeLoja || 'Peça Bruta';
-
-            let valorBruto = peca.preco && peca.preco.$numberDecimal ? peca.preco.$numberDecimal : peca.preco;
-            let precoNumerico = parseFloat(valorBruto);
-            let precoFormatado = isNaN(precoNumerico) ? "0,00" : precoNumerico.toFixed(2).replace('.', ',');
-
-            return `
-            <article class="post" onclick="window.location.href='produto.html?id=${peca._id}'">
-                <div class="post-media"><img src="${imgUrl}"></div>
-                <div class="post-body">
-                    <h2 style="font-size: 13px; font-weight:600; color:#eee;">${peca.titulo.toUpperCase()}</h2>
-                    <div class="price-text">R$ ${precoFormatado}</div>
-                    <div class="store-name store-link" onclick="event.stopPropagation(); irParaPerfilLoja('${lojaNome}')">
-                        ${lojaNome}
-                    </div>
-                </div>
-            </article>`;
-        }).join('');
-    }
-}
+window.toggleSidebar = toggleSidebar;
 
 function logout() {
-    sessionStorage.removeItem('usuario');
-    sessionStorage.removeItem('usuarioLogado');
-    sessionStorage.removeItem('clienteLogado');
-    sessionStorage.removeItem('cliente');
-    sessionStorage.removeItem('usuarioNome');
-    sessionStorage.removeItem('nomeCliente');
-    sessionStorage.removeItem('tipoUsuario');
+    ['usuario', 'usuarioLogado', 'clienteLogado', 'cliente', 'usuarioNome', 'nomeCliente', 'tipoUsuario', 'token'].forEach((chave) => {
+        sessionStorage.removeItem(chave);
+    });
     window.location.reload();
 }
+window.logout = logout;
 
-function toggleSidebar() {
-    const sidebar = document.getElementById('sidebar');
-    const overlay = document.getElementById('overlay'); 
+function inicializarFeed() {
+    const categoria = document.getElementById('filterCategory');
+    const ordem = document.getElementById('filterOrder');
+    const busca = document.getElementById('searchInput');
+    const botaoBusca = document.getElementById('searchSubmitBtn');
+    const feed = document.getElementById('feed-list');
+    const parceiros = document.getElementById('listaParceirosDestaque');
+    const botaoMenu = document.getElementById('menuLateralBtn');
+    const overlay = document.getElementById('overlay');
 
-    if (sidebar) {
-        sidebar.classList.toggle('active');
-    }
+    categoria?.addEventListener('change', atualizarFiltros);
+    ordem?.addEventListener('change', atualizarFiltros);
+    botaoBusca?.addEventListener('click', atualizarFiltros);
+    busca?.addEventListener('keydown', (evento) => {
+        if (evento.key === 'Enter') {
+            evento.preventDefault();
+            atualizarFiltros();
+        }
+    });
+    busca?.addEventListener('input', () => {
+        clearTimeout(temporizadorBuscaFeed);
+        temporizadorBuscaFeed = setTimeout(atualizarFiltros, 250);
+    });
+    botaoMenu?.addEventListener('click', () => toggleSidebar());
+    overlay?.addEventListener('click', () => toggleSidebar(true));
 
-    if (overlay) {
-        overlay.classList.toggle('active');
-    }
-}
+    feed?.addEventListener('click', (evento) => {
+        const botaoLoja = evento.target.closest('[data-loja-nome]');
+        if (botaoLoja) {
+            evento.stopPropagation();
+            irParaPerfilLoja(botaoLoja.dataset.lojaNome);
+            return;
+        }
+        const card = evento.target.closest('[data-produto-id]');
+        if (card?.dataset.produtoId) window.location.href = `produto.html?id=${encodeURIComponent(card.dataset.produtoId)}`;
+    });
+    feed?.addEventListener('keydown', (evento) => {
+        if (evento.target.closest('[data-loja-nome]')) return;
+        const card = evento.target.closest('[data-produto-id]');
+        if (card && (evento.key === 'Enter' || evento.key === ' ')) {
+            evento.preventDefault();
+            window.location.href = `produto.html?id=${encodeURIComponent(card.dataset.produtoId)}`;
+        }
+    });
+    parceiros?.addEventListener('click', (evento) => {
+        const loja = evento.target.closest('[data-loja-nome]');
+        if (loja) irParaPerfilLoja(loja.dataset.lojaNome);
+    });
 
-window.onload = () => {
-    carregarProdutos();
-    carregarParceiros();
     atualizarContadorCarrinho();
+    void carregarCategoriasNoSelect();
+    void carregarParceiros();
+    atualizarFiltros();
+}
 
-    let userRaw = sessionStorage.getItem('usuario') || 
-                  sessionStorage.getItem('usuarioLogado') || 
-                  sessionStorage.getItem('clienteLogado') || 
-                  sessionStorage.getItem('cliente');          
-    let nomeAvulso = sessionStorage.getItem('usuarioNome') || sessionStorage.getItem('nomeCliente');
-    let user;
-    try { user = JSON.parse(userRaw); } catch(e) { user = userRaw; }
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', inicializarFeed, { once: true });
+} else {
+    inicializarFeed();
+}
 
-    const dadosUsuarioFeed = user && typeof user === 'object' ? (user.user || user) : {};
-    const tipoUser = String(dadosUsuarioFeed.tipo || sessionStorage.getItem('tipoUsuario') || 'cliente').trim().toLowerCase();
-    const authSection = document.getElementById('auth-section');
-    const sidebarUser = document.getElementById('nomeUsuarioSidebar');
-    const areaPJ = document.getElementById('areaExclusivaPJ');
-    const linkSairSide = document.getElementById('linkSairSidebar');
-    const btnLojistaPedidos = document.getElementById('btnLojistaPedidos');
-
-    if ((tipoUser === 'loja' || tipoUser === 'admin') && (user || nomeAvulso)) {
-        const nomeExibicao = typeof user === 'object'
-            ? (user.nome || user.name || 'USUÁRIO')
-            : (nomeAvulso || user || 'USUÁRIO');
-        if (sidebarUser) sidebarUser.innerText = nomeExibicao.toUpperCase();
-        if (linkSairSide) linkSairSide.style.display = 'block';
-        if (tipoUser === 'loja' || tipoUser === 'admin') {
-            if (areaPJ) areaPJ.style.display = 'block';
-            if (btnLojistaPedidos) btnLojistaPedidos.style.display = 'block';
-            if (authSection) authSection.innerHTML = `<a href="javascript:void(0)" onclick="window.location.href='sistema-empresa.html'" class="user-link-header">${nomeExibicao.toUpperCase()}</a><button onclick="logout()" class="btn-logout-header">Sair</button>`;
-        }
-    }
-};
-
-// ========================================================
-// 🔴 NOVO: FORÇA A ATUALIZAÇÃO AO VOLTAR PARA O FEED
-// ========================================================
-window.addEventListener('pageshow', function(event) {
-    // Se a tela for puxada do cache (seta de voltar do navegador)
-    if (event.persisted || (window.performance && window.performance.navigation.type === 2)) {
-        window.location.reload(); // Força um reload limpo para atualizar o nome no cabeçalho
-    }
+window.addEventListener('pageshow', (evento) => {
+    const navigation = performance.getEntriesByType?.('navigation')?.[0];
+    if (evento.persisted || navigation?.type === 'back_forward') atualizarContadorCarrinho();
 });

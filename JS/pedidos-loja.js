@@ -58,9 +58,9 @@ function formatarData(data) {
 }
 
 function normalizarWhatsappSolicitante(valor) {
-    const numero = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
-    if (/^55\d{10,11}$/.test(numero)) return numero;
-    return /^\d{10,11}$/.test(numero) ? `55${numero}` : '';
+    let numero = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (numero && !numero.startsWith('55')) numero = `55${numero}`;
+    return /^55\d{10,11}$/.test(numero) ? numero : '';
 }
 
 function prepararMidias(arquivos) {
@@ -153,6 +153,7 @@ function navegarMidia(botao) {
 function renderizarSolicitacao(solicitacao) {
     const cliente = solicitacao.cliente || {};
     const categoria = solicitacao.categoria || {};
+    const idCliente = String(cliente._id || solicitacao.idCliente || '');
     const nomeCliente = String(solicitacao.solicitante || cliente.nome || '').trim();
     const whatsapp = normalizarWhatsappSolicitante(solicitacao.whatsapp);
     const uf = extrairUFSolicitacao(solicitacao);

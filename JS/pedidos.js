@@ -137,7 +137,7 @@ function renderizarPedido(pedido) {
                 data-store-name="${escaparHTML(pedido.lojaDona || '')}"
                 data-product-name="${escaparHTML(pedido.nomeProduto || '')}"
                 style="background:transparent;border:1px solid #ff4d00;color:#ff6a2a;padding:8px 12px;border-radius:5px;cursor:pointer;">
-                <i class="fab fa-whatsapp"></i> Contatar Lojista
+                <i class="fas fa-comment"></i> Contatar Lojista
             </button>
             ${pedido.recebidoPeloCliente
                 ? '<span style="color:#65e09a;padding:8px 0;"><i class="fas fa-check"></i> Recebimento confirmado</span>'
@@ -190,11 +190,12 @@ function renderizarPedido(pedido) {
 }
 
 async function carregarPedidos() {
+    if (!listaPedidosElement) return;
     lerSessao();
     if (!tokenSessao || !idDoUsuarioLogado) {
         listaPedidosElement.innerHTML = `
             <div style="text-align:center;margin-top:50px;color:#888;">
-                <p>Pedidos feitos sem conta são acompanhados diretamente pelo WhatsApp da loja.</p>
+                <p>Compradores não precisam de conta. Os pedidos são iniciados e acompanhados diretamente pelo WhatsApp da loja.</p>
                 <a href="feed.html" style="color:#ff4d00;text-decoration:none;font-weight:bold;">VOLTAR À VITRINE</a>
             </div>`;
         return;
@@ -225,7 +226,7 @@ async function carregarPedidos() {
     }
 }
 
-listaPedidosElement.addEventListener('change', async (evento) => {
+listaPedidosElement?.addEventListener('change', async (evento) => {
     const seletor = evento.target.closest('.status-entrega-select');
     if (!seletor) return;
     const feedback = seletor.parentElement.querySelector('.status-feedback');
@@ -257,7 +258,7 @@ listaPedidosElement.addEventListener('change', async (evento) => {
     }
 });
 
-listaPedidosElement.addEventListener('click', async (evento) => {
+listaPedidosElement?.addEventListener('click', async (evento) => {
     const acaoPedidoWhatsApp = evento.target.closest('.acao-whatsapp-pedido');
     if (acaoPedidoWhatsApp) {
         acaoPedidoWhatsApp.disabled = true;
@@ -290,21 +291,20 @@ listaPedidosElement.addEventListener('click', async (evento) => {
     const botaoContato = evento.target.closest('.btn-contatar-lojista');
     if (botaoContato) {
         try {
-            const resposta = await apiFetch(`${API_URL}/lojas/${encodeURIComponent(botaoContato.dataset.storeId || '')}/whatsapp`);
+            const idLoja = botaoContato.dataset.storeId || botaoContato.dataset.storeName || '';
+            if (!idLoja) throw new Error('Não foi possível identificar a loja deste pedido.');
+            const resposta = await apiFetch(`${API_URL}/lojas/${encodeURIComponent(idLoja)}/whatsapp`);
             const dados = await resposta.json().catch(() => ({}));
-            if (!resposta.ok || !dados.whatsapp) throw new Error(dados.error || 'Não foi possível abrir o WhatsApp do lojista.');
-            const texto = `Olá! Gostaria de falar sobre o pedido #${botaoContato.dataset.orderId} referente ao produto ${botaoContato.dataset.productName}.`;
-            window.location.href = `https://wa.me/${dados.whatsapp}?text=${encodeURIComponent(texto)}`;
+            if (!resposta.ok || !dados.whatsapp) throw new Error(dados.error || 'A loja ainda não cadastrou um WhatsApp válido.');
+            const idPedido = String(botaoContato.dataset.orderId || '').slice(0, 8).toUpperCase();
+            const nomeProduto = botaoContato.dataset.productName || 'produto';
+            const mensagem = `Olá! Gostaria de falar sobre o pedido #${idPedido} referente ao produto ${nomeProduto}.`;
+            window.location.href = `https://wa.me/${dados.whatsapp}?text=${encodeURIComponent(mensagem)}`;
         } catch (erro) {
-            console.error('Falha ao iniciar contato com o lojista:', erro);
-            let aviso = document.getElementById('pedido-contato-aviso');
-            if (!aviso) {
-                aviso = document.createElement('p');
-                aviso.id = 'pedido-contato-aviso';
-                aviso.style.cssText = 'padding:12px;border:1px solid #a33;border-radius:6px;color:#ffaaa3;background:#211414;';
-                listaPedidosElement.prepend(aviso);
-            }
-            aviso.textContent = erro.message || 'Falha ao abrir o WhatsApp do lojista.';
+            const aviso = document.createElement('p');
+            aviso.style.cssText = 'padding:12px;border:1px solid #a33;border-radius:6px;color:#ffaaa3;background:#211414;';
+            aviso.textContent = erro.message || 'Não foi possível abrir o WhatsApp da loja.';
+            botaoContato.closest('.card-pedido')?.appendChild(aviso);
         }
         return;
     }
@@ -325,8 +325,15 @@ listaPedidosElement.addEventListener('click', async (evento) => {
     } catch (erro) {
         botao.disabled = false;
         botao.innerHTML = textoOriginal;
-        alert(erro.message || 'Falha ao confirmar o recebimento.');
+        const aviso = document.createElement('p');
+        aviso.style.cssText = 'padding:12px;border:1px solid #a33;border-radius:6px;color:#ffaaa3;background:#211414;';
+        aviso.textContent = erro.message || 'Falha ao confirmar o recebimento.';
+        botao.closest('.card-pedido')?.appendChild(aviso);
     }
 });
 
-window.onload = carregarPedidos;
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', carregarPedidos, { once: true });
+} else {
+    carregarPedidos();
+}

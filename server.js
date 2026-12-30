@@ -112,12 +112,6 @@ const solicitacaoPublicaLimiter = rateLimit({
     message: { error: 'Você enviou várias solicitações. Aguarde um pouco e tente novamente.' }
 });
 
-const pedidoWhatsAppPublicoLimiter = rateLimit({
-    windowMs: 60 * 60 * 1000,
-    max: 20,
-    message: { error: 'Você fez vários pedidos em pouco tempo. Aguarde um pouco e tente novamente.' }
-});
-
 // --- 🧮 FUNÇÕES AUXILIARES DE VALIDAÇÃO MATEMÁTICA REAL ---
 function validarCNPJ(cnpj) {
     cnpj = cnpj.replace(/[^\d]+/g, '');
@@ -205,6 +199,13 @@ const usuarioSchema = new mongoose.Schema({
     // INÍCIO DA ADIÇÃO NO SCHEMA PRINCIPAL
     // Array para armazenar os endereços do usuário, usando a estrutura definida acima
     enderecos: [enderecoSchema], 
+
+
+    // 👉 NOVA LINHA: O bolso para a carteira virtual
+    saldoCarteira: { type: mongoose.Schema.Types.Decimal128, default: '0.000' },
+    pagamentosCreditados: { type: [String], default: [] },
+    // FIM DA ADIÇÃO NO SCHEMA PRINCIPAL
+
     // MELHORIA: Registro de Conformidade LGPD
     aceitouTermos: { type: Boolean, default: false },
     dataAceiteTermos: { type: Date },
@@ -492,13 +493,6 @@ const centavosParaDecimal = (centavos) => {
     return `${reais}.${fracao}`;
 };
 
-function normalizarWhatsAppBrasil(valor) {
-    const digitos = String(valor || '').replace(/\D/g, '').replace(/^0+/, '');
-    if (/^55\d{10,11}$/.test(digitos)) return digitos;
-    if (/^\d{10,11}$/.test(digitos)) return `55${digitos}`;
-    return '';
-}
-
 function calcularRepassePedidoCentavos(pedido) {
     const totalCentavos = valorParaCentavos(String(pedido.valorTotal ?? '0'));
     const freteCentavos = valorParaCentavos(String(pedido.valorFrete ?? '0'));
@@ -738,9 +732,6 @@ const verificarToken = (req, res, next) => {
     const token = correspondencia[1].trim();
     try {
         const decodificado = jwt.verify(token, process.env.JWT_SECRET);
-        if (!decodificado.isAdmin && String(decodificado.tipo || '').trim().toLowerCase() !== 'loja') {
-            return res.status(403).json({ error: 'Acesso autenticado disponível apenas para lojistas.' });
-        }
         req.user = decodificado;
         next();
     } catch (err) {
@@ -781,7 +772,37 @@ const exigirPermissao = (tiposPermitidos) => {
 
 // --- ROTAS DA API ---
 
-// Cadastro e login com conta são exclusivos para lojistas.
+// A. ROTAS DE CADASTRO ADICIONADAS E BLINDADAS
+async function enviarCodigoAtivacao(email, nome, codigo) {
+    const nomeSeguroEmail = escaparHTMLDeEmail(nome);
+    const textoEmail = `Obrigado por se registar! O seu código de verificação é: ${codigo}. Introduza este código para ativar a sua conta.`;
+    const mailOptions = {
+        from: process.env.SMTP_FROM,
+        replyTo: process.env.SMTP_USER,
+        to: email,
+        subject: 'Código de Ativação - Peça Bruta 🔐',
+        text: textoEmail,
+        html: `<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.5; max-width: 560px; margin: 0 auto; padding: 20px;">
+            <p>Olá, <strong>${nomeSeguroEmail}</strong>.</p>
+            <p>Obrigado por se registar! O seu código de verificação é:</p>
+            <p style="font-size: 28px; font-weight: bold; letter-spacing: 5px;">${codigo}</p>
+            <p>Introduza este código para ativar a sua conta. Ele é válido por 15 minutos.</p>
+        </div>`
+    };
+
+    let timeoutEnvio;
+    return Promise.race([
+        transporter.sendMail(mailOptions),
+        new Promise((_, reject) => {
+            timeoutEnvio = setTimeout(() => {
+                const erroTimeout = new Error('Tempo limite excedido ao enviar o código de ativação.');
+                erroTimeout.code = 'ETIMEDOUT';
+                reject(erroTimeout);
+            }, 12000);
+        })
+    ]).finally(() => clearTimeout(timeoutEnvio));
+}
+
 app.post(['/api/registrar', '/api/registro'], cadastroLimiter, (req, res) => {
     return res.status(410).json({ error: 'Cadastro de comprador removido. O acesso com conta é exclusivo para lojistas.' });
 });
@@ -856,9 +877,6 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
         const emailAdminSistema = 'cayofelipe1506@gmail.com';
         const isAdminAccount = emailSanitizado === emailAdminSistema;
-        if (!isAdminAccount && String(user.tipo || '').trim().toLowerCase() !== 'loja') {
-            return res.status(403).json({ error: 'Acesso com conta disponível apenas para lojistas.' });
-        }
         const senhaAdminConfigurada = String(process.env.ADMIN_PASS || '');
         const hashSenhaInformada = crypto.createHash('sha256').update(senha).digest();
         const hashSenhaAdmin = crypto.createHash('sha256').update(senhaAdminConfigurada).digest();
@@ -1160,18 +1178,38 @@ app.get('/api/categorias', async (req, res) => {
     }
 });
 
+// Lojas ativas que podem aparecer na vitrine de parceiros do feed.
+app.get('/api/parceiros', async (req, res) => {
+    try {
+        const lojas = await Usuario.find({
+            tipo: 'loja',
+            nome: { $type: 'string', $ne: '' }
+        })
+            .select('nome fotoPerfil')
+            .sort({ nome: 1 })
+            .limit(60)
+            .lean();
+
+        return res.json({ success: true, lojas });
+    } catch (erro) {
+        console.error('Erro ao carregar lojas parceiras:', erro.message);
+        return res.status(500).json({ error: 'Não foi possível carregar as lojas parceiras.' });
+    }
+});
+
 // Qualquer visitante pode enviar uma solicitação; os dados ficam persistidos no MongoDB.
 app.post('/api/solicitacoes', solicitacaoPublicaLimiter, async (req, res) => {
     try {
         const { nome, whatsapp, peca, categoria, descricao, cep, cidade, uf, rua, referencia, arquivos } = req.body;
         const nomeSolicitante = String(nome || '').trim().replace(/\s+/g, ' ');
-        const whatsappNormalizado = normalizarWhatsAppBrasil(whatsapp);
+        const whatsappDigitos = String(whatsapp || '').replace(/\D/g, '').replace(/^0+/, '');
+        const whatsappNormalizado = whatsappDigitos.startsWith('55') ? whatsappDigitos : `55${whatsappDigitos}`;
         if (nomeSolicitante.length < 2 || nomeSolicitante.length > 120) {
             return res.status(400).json({ error: 'Informe seu nome (entre 2 e 120 caracteres).' });
         }
         if (!/^55\d{10,11}$/.test(whatsappNormalizado)) return res.status(400).json({ error: 'Informe um WhatsApp válido com DDD.' });
-        if (![peca, categoria, descricao, cep, cidade, uf, rua, referencia].every((valor) => String(valor || '').trim())) {
-            return res.status(400).json({ error: 'Preencha os dados da peça e todos os campos de localização.' });
+        if (![peca, categoria, descricao, cidade, uf].every((valor) => String(valor || '').trim())) {
+            return res.status(400).json({ error: 'Preencha a peça, categoria, descrição, cidade e Estado/UF.' });
         }
         if (String(peca).trim().length > 180 || String(descricao).trim().length > 5000) {
             return res.status(400).json({ error: 'O nome da peça ou a descrição ultrapassa o limite permitido.' });
@@ -1194,6 +1232,10 @@ app.post('/api/solicitacoes', solicitacaoPublicaLimiter, async (req, res) => {
             return res.status(400).json({ error: 'Um ou mais arquivos anexados não são válidos.' });
         }
 
+        const cepInformado = String(cep || '').replace(/\D/g, '');
+        if (cepInformado && !/^\d{8}$/.test(cepInformado)) {
+            return res.status(400).json({ error: 'Se informar o CEP, digite os 8 números.' });
+        }
         const ufDaCidade = String(cidade || '').match(/(?:-|–|\/|,)\s*([A-Za-z]{2})\s*$/)?.[1] || '';
         const ufNormalizada = String(uf || ufDaCidade).trim().toUpperCase();
         if (!REGIAO_POR_UF[ufNormalizada]) return res.status(400).json({ error: 'Selecione um Estado/UF válido.' });
@@ -1205,11 +1247,11 @@ app.post('/api/solicitacoes', solicitacaoPublicaLimiter, async (req, res) => {
             peca: String(peca).trim(),
             categoria: categoriaDb._id,
             descricao: String(descricao).trim(),
-            cep: String(cep).trim(),
+            cep: cepInformado,
             cidade: String(cidade).trim(),
             uf: REGIAO_POR_UF[ufNormalizada] ? ufNormalizada : '',
-            rua: String(rua).trim(),
-            referencia: String(referencia).trim(),
+            rua: String(rua || '').trim(),
+            referencia: String(referencia || '').trim(),
             arquivos: arquivosNormalizados
         });
 
@@ -1496,11 +1538,11 @@ app.get('/api/produtos/:id', async (req, res) => {
 app.get('/api/lojas/:id/whatsapp', async (req, res) => {
     try {
         const idLoja = String(req.params.id || '').trim();
-        const loja = mongoose.Types.ObjectId.isValid(idLoja)
-            ? await Usuario.findOne({ _id: idLoja, tipo: 'loja' }).select('telefone').lean()
-            : await Usuario.findOne({ nome: idLoja, tipo: 'loja' }).collation({ locale: 'pt', strength: 1 }).select('telefone').lean();
+        if (!mongoose.Types.ObjectId.isValid(idLoja)) return res.status(400).json({ error: 'Identificador de loja inválido.' });
+        const loja = await Usuario.findOne({ _id: idLoja, tipo: 'loja' }).select('telefone').lean();
         if (!loja) return res.status(404).json({ error: 'Loja não encontrada.' });
-        const whatsapp = normalizarWhatsAppBrasil(loja.telefone);
+        let whatsapp = String(loja.telefone || '').replace(/\D/g, '').replace(/^0+/, '');
+        if (whatsapp && !whatsapp.startsWith('55')) whatsapp = `55${whatsapp}`;
         if (!/^55\d{10,11}$/.test(whatsapp)) return res.status(409).json({ error: 'A loja ainda não cadastrou um WhatsApp válido.' });
         return res.json({ whatsapp });
     } catch (erro) {
@@ -1872,10 +1914,11 @@ app.get('/api/meus-pedidos', verificarToken, async (req, res) => {
 });
 
 // Cria um único pedido multi-item para produtos de uma mesma loja e devolve o link WhatsApp.
-app.post('/api/pedidos/whatsapp', pedidoWhatsAppPublicoLimiter, async (req, res) => {
+app.post('/api/pedidos/whatsapp', solicitacaoPublicaLimiter, async (req, res) => {
     try {
         const nomeCliente = String(req.body?.nomeCliente || '').trim().replace(/\s+/g, ' ');
-        const whatsappCliente = normalizarWhatsAppBrasil(req.body?.whatsappCliente);
+        const whatsappInformado = String(req.body?.whatsappCliente || '').replace(/\D/g, '').replace(/^0+/, '');
+        const whatsappCliente = whatsappInformado.startsWith('55') ? whatsappInformado : `55${whatsappInformado}`;
         if (nomeCliente.length < 2 || nomeCliente.length > 120) return res.status(400).json({ error: 'Informe seu nome para registrar o pedido.' });
         if (!/^55\d{10,11}$/.test(whatsappCliente)) return res.status(400).json({ error: 'Informe um WhatsApp válido com DDD.' });
 
@@ -1952,7 +1995,9 @@ app.post('/api/pedidos/whatsapp', pedidoWhatsAppPublicoLimiter, async (req, res)
         }
 
         const telefoneLoja = String(lojaPedido.telefone || '').replace(/\D/g, '');
-        const telefoneWhatsApp = normalizarWhatsAppBrasil(telefoneLoja);
+        let telefoneWhatsApp = telefoneLoja;
+        if (telefoneWhatsApp.startsWith('0')) telefoneWhatsApp = telefoneWhatsApp.replace(/^0+/, '');
+        if (!telefoneWhatsApp.startsWith('55')) telefoneWhatsApp = `55${telefoneWhatsApp}`;
         if (!/^55\d{10,11}$/.test(telefoneWhatsApp)) {
             return res.status(409).json({ error: 'A loja ainda não cadastrou um WhatsApp de vendas válido. Avise a loja para atualizar o perfil.' });
         }

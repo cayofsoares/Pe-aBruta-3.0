@@ -1,253 +1,246 @@
 const API_URL = 'https://pe-abruta-3-0.onrender.com/api';
-function apiFetch(url, options = {}) {
-    const headers = {
-        ...(options.headers || {}),
-    };
-    return fetch(url, { ...options, headers });
-}
 let categoriasDoBanco = [];
+let temporizadorToastSolicitacao = null;
+
+function apiFetch(url, options = {}) {
+    return fetch(url, { ...options, headers: { ...(options.headers || {}) } });
+}
 
 function mostrarAvisoSolicitacao(mensagem, tipo = 'info') {
     let aviso = document.getElementById('aviso-solicitacao');
     if (!aviso) {
         aviso = document.createElement('div');
         aviso.id = 'aviso-solicitacao';
-        aviso.setAttribute('role', 'status');
-        aviso.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:10020;max-width:min(440px,calc(100vw - 40px));padding:15px 18px;border:1px solid #ff4d00;border-radius:10px;background:#171717;color:#fff;box-shadow:0 12px 36px #0009;font:600 14px Inter,sans-serif;line-height:1.5;';
+        aviso.className = 'aviso-solicitacao';
+        aviso.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
         document.body.appendChild(aviso);
     }
-    aviso.style.borderColor = tipo === 'error' ? '#ff6464' : '#ff4d00';
+    aviso.classList.toggle('erro', tipo === 'error');
     aviso.textContent = mensagem;
-    clearTimeout(aviso._timer);
-    aviso._timer = setTimeout(() => aviso.remove(), 5000);
+    clearTimeout(temporizadorToastSolicitacao);
+    temporizadorToastSolicitacao = setTimeout(() => aviso.remove(), 4800);
 }
 
-// ========================================================
-// FUNÇÃO MÁGICA: TRANSFORMA A FOTO PARA SALVAR NO SESSIONSTORAGE
-// ========================================================
-const lerArquivoComoBase64 = (file) => {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.readAsDataURL(file);
-        reader.onload = () => resolve({ nome: file.name, tipo: file.type, base64: reader.result });
-        reader.onerror = error => reject(error);
-    });
-};
-
-// ========================================================
-// BLOQUEIO DO BOTÃO "ENTER" (Impede o envio acidental)
-// ========================================================
-document.getElementById('formSolicitacao').addEventListener('keydown', function(e) {
-    if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
-        e.preventDefault(); // Impede o formulário de ser enviado ao dar enter
-    }
-});
-
-// Solicitações são públicas; as categorias continuam vindo do backend.
-window.onload = async function() {
-    await carregarCategoriasDoBanco();
-};
-
-// 2. BUSCA DE CATEGORIAS NO MONGODB
-async function carregarCategoriasDoBanco() {
-    const select = document.getElementById('categoriaVeiculo');
-    
-    try {
-        const response = await apiFetch(`${API_URL}/categorias`);
-        const data = await response.json();
-        
-        select.innerHTML = '<option value="">Selecione a categoria...</option>';
-        
-        if (response.ok && data.categorias) {
-            categoriasDoBanco = data.categorias;
-
-            data.categorias.forEach(cat => {
-                const option = document.createElement('option');
-                option.value = cat.nome; 
-                option.innerText = cat.nome;
-                select.appendChild(option);
-            });
-            
-        } else {
-            select.innerHTML = '<option value="">Erro ao carregar categorias</option>';
-        }
-    } catch (error) {
-        console.error("Erro ao buscar categorias:", error);
-        select.innerHTML = '<option value="">Falha na conexão com o banco</option>';
-    }
+function normalizarDigitosTelefone(valor) {
+    let digitos = String(valor || '').replace(/\D/g, '');
+    if (digitos.startsWith('55') && digitos.length >= 12) digitos = digitos.slice(2);
+    return digitos.slice(0, 11);
 }
 
-// 3. ATUALIZA DICA (TOOLTIP)
-function atualizarDicaCategoria() {
-    const select = document.getElementById('categoriaVeiculo');
-    const dica = document.getElementById('dicaCategoria');
-    const categoriaSelecionada = select.value;
+function formatarWhatsApp(valor) {
+    const digitos = normalizarDigitosTelefone(valor);
+    if (digitos.length <= 2) return digitos ? `(${digitos}` : '';
+    const ddd = digitos.slice(0, 2);
+    const numero = digitos.slice(2);
+    if (numero.length <= 4) return `(${ddd}) ${numero}`;
+    if (numero.length <= 8) return `(${ddd}) ${numero.slice(0, 4)}-${numero.slice(4)}`;
+    return `(${ddd}) ${numero.slice(0, 5)}-${numero.slice(5, 9)}`;
+}
 
-    if (!categoriaSelecionada || categoriaSelecionada.includes("Outros")) {
-        dica.innerText = "";
+function mascaraCEP(input) {
+    if (!input) return '';
+    const digitos = String(input.value || '').replace(/\D/g, '').slice(0, 8);
+    input.value = digitos.length > 5 ? `${digitos.slice(0, 5)}-${digitos.slice(5)}` : digitos;
+    return digitos;
+}
+
+async function buscarCEP(valor) {
+    const cep = String(valor || '').replace(/\D/g, '');
+    if (!cep) return;
+    if (!/^\d{8}$/.test(cep)) {
+        mostrarAvisoSolicitacao('O CEP precisa ter 8 números. Você também pode preencher cidade e UF manualmente.', 'error');
         return;
     }
 
-    const categoriaEncontrada = categoriasDoBanco.find(c => c.nome === categoriaSelecionada);
-
-    if (categoriaEncontrada && categoriaEncontrada.descricao) {
-        dica.innerText = "💡 Info: " + categoriaEncontrada.descricao;
-    } else {
-        dica.innerText = "";
-    }
-}
-
-// 4. CEP INTELIGENTE E LOGRADOURO
-function mascaraCEP(input) {
-    let valor = input.value.replace(/\D/g, ''); 
-    if (valor.length > 5) valor = valor.replace(/^(\d{5})(\d)/, '$1-$2'); 
-    input.value = valor;
-}
-
-async function buscarCEP(cep) {
-    const cepLimpo = cep.replace(/\D/g, ''); 
     const campoRua = document.getElementById('ruaCliente');
     const campoCidade = document.getElementById('cidadeCliente');
     const campoUF = document.getElementById('ufCliente');
-    
-    if (cepLimpo.length === 8) {
-        campoRua.value = "Buscando logradouro...";
-        campoCidade.value = "Buscando cidade...";
-        
-        try {
-            const response = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`);
-            const data = await response.json();
-            
-            if (!data.erro) {
-                campoRua.value = data.logradouro ? `${data.logradouro}, ${data.bairro}` : "";
-                campoCidade.value = data.localidade || '';
-                campoUF.value = String(data.uf || '').toUpperCase();
-                
-                campoCidade.style.color = "#fff";
-                campoCidade.style.borderColor = "#222";
-            } else {
-                campoRua.value = "";
-                campoCidade.value = "";
-                campoUF.value = "";
-                mostrarAvisoSolicitacao('CEP não encontrado. Verifique os números e informe cidade/UF manualmente se necessário.', 'error');
-            }
-        } catch (error) {
-            console.error("Erro de API:", error);
-            campoRua.value = "";
-            campoCidade.value = "";
-            campoUF.value = "";
-            mostrarAvisoSolicitacao('Não foi possível consultar o CEP agora. Tente novamente ou preencha o endereço.', 'error');
+    try {
+        const resposta = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+        const dados = await resposta.json();
+        if (!resposta.ok || dados.erro) throw new Error('CEP não encontrado.');
+        if (campoRua && dados.logradouro) campoRua.value = [dados.logradouro, dados.bairro].filter(Boolean).join(', ');
+        if (campoCidade) campoCidade.value = dados.localidade || '';
+        if (campoUF) campoUF.value = String(dados.uf || '').toUpperCase();
+        [campoRua, campoCidade, campoUF].filter(Boolean).forEach(atualizarEstadoCampo);
+    } catch (erro) {
+        mostrarAvisoSolicitacao('Não encontramos esse CEP. Confira os números ou informe sua cidade e UF manualmente.', 'error');
+    }
+}
+
+function atualizarEstadoCampo(campo) {
+    if (!campo) return;
+    campo.classList.toggle('campo-preenchido', Boolean(String(campo.value || '').trim()));
+}
+
+function atualizarDicaCategoria() {
+    const select = document.getElementById('categoriaVeiculo');
+    const dica = document.getElementById('dicaCategoria');
+    if (!select || !dica) return;
+    const categoria = categoriasDoBanco.find((item) => item.nome === select.value);
+    dica.textContent = categoria?.descricao ? `Dica: ${categoria.descricao}` : '';
+    atualizarEstadoCampo(select);
+}
+
+async function carregarCategoriasDoBanco() {
+    const select = document.getElementById('categoriaVeiculo');
+    if (!select) return;
+    select.replaceChildren(new Option('Carregando categorias…', ''));
+    try {
+        const resposta = await apiFetch(`${API_URL}/categorias`);
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok || !Array.isArray(dados.categorias)) {
+            throw new Error(dados.error || `Falha ao carregar categorias (HTTP ${resposta.status}).`);
         }
+        categoriasDoBanco = dados.categorias.filter((categoria) => categoria?.nome);
+        const opcoes = categoriasDoBanco.map((categoria) => new Option(categoria.nome, categoria.nome));
+        select.replaceChildren(new Option('Selecione uma categoria', ''), ...opcoes);
+    } catch (erro) {
+        select.replaceChildren(new Option('Categorias indisponíveis — tente recarregar', ''));
+        console.warn('Não foi possível carregar as categorias:', erro.message);
     }
 }
 
-// 5. MOSTRAR ARQUIVOS
+function lerArquivoComoBase64(arquivo) {
+    return new Promise((resolve, reject) => {
+        const leitor = new FileReader();
+        leitor.onload = () => resolve({ nome: arquivo.name, tipo: arquivo.type, base64: leitor.result });
+        leitor.onerror = () => reject(new Error(`Não foi possível ler o arquivo ${arquivo.name}.`));
+        leitor.readAsDataURL(arquivo);
+    });
+}
+
 function mostrarNomesArquivos(input) {
-    const span = document.getElementById('file-names');
-    if (input.files && input.files.length > 0) {
-        let nomes = Array.from(input.files).map(f => f.name);
-        span.innerText = "📁 " + nomes.join(', ');
-        span.style.color = "#ff4d00";
-    } else {
-        span.innerText = "Nenhum arquivo anexado ainda.";
-        span.style.color = "#555";
+    const status = document.getElementById('file-names');
+    const zona = input?.closest('.upload-zone');
+    if (!input || !status) return;
+    const arquivos = Array.from(input.files || []);
+    if (!arquivos.length) {
+        status.textContent = 'Nenhum arquivo anexado.';
+        zona?.classList.remove('tem-arquivos');
+        return;
     }
+    status.textContent = `${arquivos.length} arquivo(s): ${arquivos.map((arquivo) => arquivo.name).join(', ')}`;
+    zona?.classList.add('tem-arquivos');
 }
 
-// ========================================================
-// 6. ENVIO: SALVANDO O PEDIDO COM O NOME E TIPO REAIS
-// ========================================================
-document.getElementById('formSolicitacao').addEventListener('submit', async function(e) {
-    e.preventDefault(); 
+async function enviarSolicitacao(evento) {
+    evento.preventDefault();
+    const form = evento.currentTarget;
+    const botao = form.querySelector('[type="submit"]');
+    const campoNome = document.getElementById('nomeSolicitante');
+    const campoWhatsApp = document.getElementById('whatsappSolicitante');
+    const campoCategoria = document.getElementById('categoriaVeiculo');
+    const campoPeca = document.getElementById('tituloSolicitacao');
+    const campoDescricao = document.getElementById('descricaoSolicitacao');
+    const campoCEP = document.getElementById('cepCliente');
+    const campoCidade = document.getElementById('cidadeCliente');
+    const campoUF = document.getElementById('ufCliente');
+    const campoRua = document.getElementById('ruaCliente');
+    const campoReferencia = document.getElementById('referenciaCliente');
+    const campoArquivos = document.getElementById('midiaSolicitacao');
 
-    const inputCategoria = document.getElementById('categoriaVeiculo').value;
-    if(!inputCategoria) {
-        mostrarAvisoSolicitacao('Selecione uma categoria antes de enviar a solicitação.', 'error');
+    if (!form.reportValidity()) return;
+    if (!campoNome || !campoWhatsApp || !campoCategoria || !campoPeca || !campoDescricao || !campoCidade || !campoUF) {
+        mostrarAvisoSolicitacao('O formulário não carregou por completo. Atualize a página e tente novamente.', 'error');
+        return;
+    }
+    if (normalizarDigitosTelefone(campoWhatsApp.value).length < 10) {
+        campoWhatsApp.focus();
+        mostrarAvisoSolicitacao('Informe um WhatsApp com DDD e número válidos.', 'error');
         return;
     }
 
-    const nomeSolicitante = document.getElementById('nomeSolicitante').value.trim();
-    const whatsappSolicitante = document.getElementById('whatsappSolicitante').value.trim();
-    if (nomeSolicitante.length < 2 || whatsappSolicitante.replace(/\D/g, '').length < 10) {
-        mostrarAvisoSolicitacao('Informe seu nome e um WhatsApp válido com DDD.', 'error');
-        return;
-    }
-
-    const arquivosSelecionados = Array.from(document.getElementById('midiaSolicitacao').files || []);
-    const tamanhoTotalArquivos = arquivosSelecionados.reduce((total, arquivo) => total + arquivo.size, 0);
-    if (arquivosSelecionados.length > 5 || arquivosSelecionados.some((arquivo) => arquivo.size > 6 * 1024 * 1024) || tamanhoTotalArquivos > 20 * 1024 * 1024) {
+    const arquivos = Array.from(campoArquivos?.files || []);
+    const tamanhoTotal = arquivos.reduce((total, arquivo) => total + arquivo.size, 0);
+    if (arquivos.length > 5 || arquivos.some((arquivo) => arquivo.size > 6 * 1024 * 1024) || tamanhoTotal > 20 * 1024 * 1024) {
         mostrarAvisoSolicitacao('Anexe até 5 arquivos, com no máximo 6 MB cada e 20 MB no total.', 'error');
         return;
     }
 
-    const btn = document.querySelector('.btn-neon');
-    const textoOriginal = btn.innerText;
-    
-    btn.innerText = "PROCESSANDO ARQUIVOS...";
-    btn.style.background = "#222";
-    btn.style.color = "#888";
-    btn.disabled = true;
-
-    // Lendo as fotos anexadas
-    const inputArquivos = document.getElementById('midiaSolicitacao');
-    let listaArquivosBase64 = [];
-    
-    if (inputArquivos.files.length > 0) {
-        for (let file of inputArquivos.files) {
-            try {
-                let arquivoConvertido = await lerArquivoComoBase64(file);
-                listaArquivosBase64.push(arquivoConvertido);
-            } catch (err) {
-                console.error("Erro ao ler arquivo", err);
-            }
-        }
+    const textoOriginal = botao?.textContent || 'ENVIAR PEDIDO PARA AS LOJAS';
+    if (botao) {
+        botao.disabled = true;
+        botao.textContent = 'ENVIANDO SEU PEDIDO…';
     }
 
-    const cidadeSolicitacao = document.getElementById('cidadeCliente').value.trim();
-    const payload = {
-        nome: nomeSolicitante,
-        whatsapp: whatsappSolicitante,
-        peca: document.getElementById('tituloSolicitacao').value.trim(),
-        categoria: inputCategoria,
-        descricao: document.getElementById('descricaoSolicitacao').value.trim(),
-        cep: document.getElementById('cepCliente').value.trim(),
-        cidade: cidadeSolicitacao,
-        uf: document.getElementById('ufCliente').value.trim().toUpperCase(),
-        rua: document.getElementById('ruaCliente').value.trim(),
-        referencia: document.getElementById('referenciaCliente').value.trim(),
-        arquivos: listaArquivosBase64
-    };
-
     try {
-        const response = await apiFetch(`${API_URL}/solicitacoes`, {
+        const arquivosBase64 = await Promise.all(arquivos.map(lerArquivoComoBase64));
+        const payload = {
+            nome: campoNome.value.trim(),
+            whatsapp: normalizarDigitosTelefone(campoWhatsApp.value),
+            peca: campoPeca.value.trim(),
+            categoria: campoCategoria.value,
+            descricao: campoDescricao.value.trim(),
+            cep: campoCEP?.value.trim() || '',
+            cidade: campoCidade.value.trim(),
+            uf: campoUF.value.trim().toUpperCase(),
+            rua: campoRua?.value.trim() || '',
+            referencia: campoReferencia?.value.trim() || '',
+            arquivos: arquivosBase64
+        };
+        const resposta = await apiFetch(`${API_URL}/solicitacoes`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'Não foi possível registrar sua solicitação.');
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok) throw new Error(dados.error || 'Não foi possível enviar seu pedido.');
 
-        const alertaSucesso = document.getElementById('alertaSucesso');
-        if (alertaSucesso) {
-            alertaSucesso.classList.add('mostrar');
-            setTimeout(() => alertaSucesso.classList.remove('mostrar'), 4000);
-        } else mostrarAvisoSolicitacao('Solicitação enviada para as lojas parceiras.');
-
-        document.getElementById('formSolicitacao').reset();
-        document.getElementById('cidadeCliente').value = '';
-        document.getElementById('ufCliente').value = '';
-        document.getElementById('file-names').innerText = 'Nenhum arquivo anexado ainda.';
-        const trigger = document.querySelector('#customSelectTrigger span');
-        if (trigger) trigger.innerText = 'Selecione a categoria...';
+        form.reset();
+        form.querySelectorAll('.campo-preenchido').forEach((campo) => campo.classList.remove('campo-preenchido'));
+        const statusArquivos = document.getElementById('file-names');
+        if (statusArquivos) statusArquivos.textContent = 'Nenhum arquivo anexado.';
+        document.querySelector('.upload-zone')?.classList.remove('tem-arquivos');
         const dica = document.getElementById('dicaCategoria');
-        if (dica) dica.innerText = '';
+        if (dica) dica.textContent = '';
+        const sucesso = document.getElementById('alertaSucesso');
+        if (sucesso) {
+            sucesso.classList.add('mostrar');
+            setTimeout(() => sucesso.classList.remove('mostrar'), 5200);
+        } else {
+            mostrarAvisoSolicitacao('Pedido enviado às lojas. Elas poderão chamar você pelo WhatsApp.');
+        }
     } catch (erro) {
-        console.error('Erro ao enviar solicitação para o MongoDB:', erro);
-        mostrarAvisoSolicitacao(erro.message || 'Falha ao enviar a solicitação.', 'error');
+        console.warn('Não foi possível concluir o envio da solicitação:', erro.message);
+        mostrarAvisoSolicitacao(erro.message || 'Não foi possível enviar seu pedido.', 'error');
     } finally {
-        btn.innerText = textoOriginal;
-        btn.style.background = 'linear-gradient(90deg, #ff4d00, #ff7300)';
-        btn.style.color = '#fff';
-        btn.disabled = false;
+        if (botao?.isConnected) {
+            botao.disabled = false;
+            botao.textContent = textoOriginal;
+        }
     }
-});
+}
+
+function inicializarFormularioSolicitacao() {
+    const form = document.getElementById('formSolicitacao');
+    if (!form) return;
+    const telefone = document.getElementById('whatsappSolicitante');
+    const cep = document.getElementById('cepCliente');
+    const selectCategoria = document.getElementById('categoriaVeiculo');
+
+    form.addEventListener('submit', enviarSolicitacao);
+    form.querySelectorAll('input:not([type="file"]), select, textarea').forEach((campo) => {
+        atualizarEstadoCampo(campo);
+        campo.addEventListener('input', () => atualizarEstadoCampo(campo));
+        campo.addEventListener('change', () => atualizarEstadoCampo(campo));
+    });
+    telefone?.addEventListener('input', () => {
+        const posicaoAnterior = telefone.selectionStart;
+        telefone.value = formatarWhatsApp(telefone.value);
+        atualizarEstadoCampo(telefone);
+        if (posicaoAnterior !== null) telefone.setSelectionRange(telefone.value.length, telefone.value.length);
+    });
+    cep?.addEventListener('input', () => mascaraCEP(cep));
+    cep?.addEventListener('blur', () => void buscarCEP(cep.value));
+    selectCategoria?.addEventListener('change', atualizarDicaCategoria);
+    document.getElementById('midiaSolicitacao')?.addEventListener('change', (evento) => mostrarNomesArquivos(evento.currentTarget));
+
+    void carregarCategoriasDoBanco();
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', inicializarFormularioSolicitacao, { once: true });
+} else {
+    inicializarFormularioSolicitacao();
+}
